@@ -6,7 +6,6 @@ this script fails and the workflow publishes nothing. Running it twice changes
 nothing the second time.
 """
 import re
-import shutil
 import sys
 from pathlib import Path
 
