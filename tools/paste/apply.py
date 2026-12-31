@@ -626,11 +626,12 @@ for folder, values in LOCALES.items():
         changed.append(str(path.relative_to(ROOT)))
 
 # ---------------------------------------------------------------- change 2: delete slider
-# Dragging delete left turns its row into a slider: words before the cursor get
-# selected one by one (one tick and one haptic per word), dragging back right
-# deselects, and releasing deletes the selection. Tap and hold-repeat are kept:
-# with the gesture enabled the first deletion waits for release (tap) or for the
-# repeat delay (hold), so starting the drag never deletes a stray character.
+# Holding delete (or dragging it left) turns its row into a slider with the last
+# word already selected: dragging left selects more words, one tick and one
+# haptic per word, dragging back right deselects, and releasing deletes the
+# selection. With the gesture enabled hold no longer repeats deleting, and the
+# tap deletion waits for release so opening the slider never deletes a stray
+# character first. With it disabled delete behaves exactly as upstream.
 
 edit(
     view,
@@ -661,7 +662,8 @@ edit(
     "  private int stripSlot = -1, deleteRepeats;",
     """  private int stripSlot = -1, deleteRepeats;
   // Fork change 2: delete-slider gesture state.
-  private float deleteDownX, deleteDownY, deleteThumbX, deleteThumbHome, deleteThumbWidth;
+  private float deleteDownX, deleteDownY, deleteLastX, deleteLastY;
+  private float deleteThumbX, deleteThumbHome, deleteThumbWidth;
   private RectF deleteRow;
   private boolean deleteDeferred, deleteSlideActive, deleteSlideTried;
   private int deleteSlideWords, deleteSlideMax;""",
@@ -669,7 +671,12 @@ edit(
 edit(
     view,
     """            boolean words = imeMode && !privateEditor && ++deleteRepeats > 14;""",
-    """            deleteDeferred = false;
+    """            // Fork change 2: holding delete opens the slider instead of repeating.
+            // When it cannot open (no text, existing selection, ...) fall through
+            // and repeat exactly as upstream.
+            if (deleteGestureEnabled() && !deleteSlideTried && openDeleteSlideFromHold())
+              return;
+            deleteDeferred = false;
             boolean words = imeMode && !privateEditor && ++deleteRepeats > 14;""",
 )
 edit(
@@ -699,55 +706,89 @@ edit(
     return imeMode && !privateEditor && !emojiSearch && settings.enabled("delete_slider", true);
   }
 
+  /** Starts the slider over the delete row; false when the field cannot select. */
+  private boolean startDeleteSlide() {
+    deleteSlideTried = true;
+    int max = output.deleteSlideStart();
+    if (max <= 0) return false;
+    deleteSlideMax = max;
+    deleteSlideWords = 0;
+    deleteSlideActive = true;
+    handler.removeCallbacks(repeatDelete);
+    float left = pressed.rect.left, right = pressed.rect.right;
+    for (Key k : keys(page))
+      if (Math.abs(k.rect.centerY() - pressed.rect.centerY()) < 1) {
+        left = Math.min(left, k.rect.left);
+        right = Math.max(right, k.rect.right);
+      }
+    deleteRow = new RectF(left, pressed.rect.top, right, pressed.rect.bottom);
+    deleteThumbHome = pressed.rect.centerX();
+    deleteThumbWidth = pressed.rect.width();
+    deleteThumbX = deleteThumbHome;
+    return true;
+  }
+
+  /** Selects that many words, with one haptic per word gained or lost. */
+  private void selectDeleteWords(int words) {
+    if (words == deleteSlideWords) return;
+    if (!output.deleteSlideTo(words)) {
+      // The field refused the selection: fall back to one plain deletion, nothing more.
+      output.deleteSlideEnd(false);
+      deleteSlideActive = false;
+      deleteDeferred = false;
+      pressed = null;
+      erase();
+      if (imeMode) output.shiftCheck();
+      invalidate();
+      return;
+    }
+    deleteSlideWords = words;
+    if (settings.enabled("haptic", true))
+      performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+  }
+
   /**
-   * Dragging delete left past a small threshold starts the slider and cancels hold-repeat;
-   * each further 90 units selects one more word, dragging back deselects. Returns true when
-   * the move was consumed by the gesture.
+   * Holding delete opens the slider with the last word already selected, deleting
+   * nothing yet. The touch anchor shifts left so dragging right from the hold
+   * point deselects that word and dragging left selects more, as when dragging
+   * the key open. False when the slider cannot open and hold should repeat.
+   */
+  private boolean openDeleteSlideFromHold() {
+    if (pressed == null || !pressed.label.equals("delete") || deleteSlideActive) return false;
+    if (!startDeleteSlide()) return false;
+    deleteDeferred = false;
+    deleteDownX = deleteLastX + 54;
+    deleteDownY = deleteLastY;
+    deleteThumbX =
+        Math.max(deleteRow.left + deleteThumbWidth / 2, deleteThumbHome - 54);
+    selectDeleteWords(1);
+    invalidate();
+    return true;
+  }
+
+  /**
+   * Dragging delete left past a small threshold also starts the slider; each
+   * further 90 units selects one more word, dragging back deselects. Returns
+   * true when the move was consumed by the gesture.
    */
   private boolean deleteSlideMove(float x, float y) {
+    if (pressed != null && pressed.label.equals("delete")) {
+      deleteLastX = x;
+      deleteLastY = y;
+    }
     if (pressed == null || !pressed.label.equals("delete") || !deleteGestureEnabled())
       return false;
     float dx = x - deleteDownX, dy = y - deleteDownY;
     if (!deleteSlideActive) {
       if (deleteSlideTried || dx > -36 || Math.abs(dx) <= Math.abs(dy)) return false;
-      deleteSlideTried = true;
-      int max = output.deleteSlideStart();
-      if (max <= 0) return false;
-      deleteSlideMax = max;
-      deleteSlideWords = 0;
-      deleteSlideActive = true;
-      handler.removeCallbacks(repeatDelete);
-      float left = pressed.rect.left, right = pressed.rect.right;
-      for (Key k : keys(page))
-        if (Math.abs(k.rect.centerY() - pressed.rect.centerY()) < 1) {
-          left = Math.min(left, k.rect.left);
-          right = Math.max(right, k.rect.right);
-        }
-      deleteRow = new RectF(left, pressed.rect.top, right, pressed.rect.bottom);
-      deleteThumbHome = pressed.rect.centerX();
-      deleteThumbWidth = pressed.rect.width();
+      if (!startDeleteSlide()) return false;
     }
     int words = dx > -18 ? 0 : Math.min(deleteSlideMax, 1 + (int) ((-dx - 36) / 90));
     deleteThumbX =
         Math.max(
             deleteRow.left + deleteThumbWidth / 2,
             Math.min(deleteThumbHome, x + deleteThumbHome - deleteDownX));
-    if (words != deleteSlideWords) {
-      if (!output.deleteSlideTo(words)) {
-        // The field refused the selection: fall back to one plain deletion, nothing more.
-        output.deleteSlideEnd(false);
-        deleteSlideActive = false;
-        deleteDeferred = false;
-        pressed = null;
-        erase();
-        if (imeMode) output.shiftCheck();
-        invalidate();
-        return true;
-      }
-      deleteSlideWords = words;
-      if (settings.enabled("haptic", true))
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-    }
+    selectDeleteWords(words);
     invalidate();
     return true;
   }
@@ -845,9 +886,11 @@ edit(
           deleteRepeats = 0;
           deleteDownX = x;
           deleteDownY = y;
+          deleteLastX = x;
+          deleteLastY = y;
           deleteSlideTried = false;
-          // With the slider enabled the first deletion waits for release or the
-          // repeat delay, so dragging left never deletes a stray character first.
+          // With the slider enabled the tap deletion waits for release and the
+          // repeat delay opens the slider, so neither deletes a stray character.
           deleteDeferred = deleteGestureEnabled();
           if (!deleteDeferred) erase();
           handler.postDelayed(repeatDelete, settings.number("delete_delay", 380));""",
@@ -997,39 +1040,39 @@ edit(
 SLIDER_LOCALES = {
     "values": {
         "delete_slider": "Delete slider",
-        "delete_slider_note": "Drag the delete key left to select words and delete them on release; drag back right to deselect. Tapping and holding delete keep working as before.",
+        "delete_slider_note": "Hold the delete key to open a slider with the last word selected, drag left or right to adjust how many words are marked, and release to delete them. Tapping still deletes one character.",
     },
     "values-es": {
         "delete_slider": "Deslizador de borrado",
-        "delete_slider_note": "Arrastra la tecla de borrar a la izquierda para seleccionar palabras y borrarlas al soltar; arrastra de vuelta a la derecha para deseleccionar. Tocar y mantener borrar sigue como siempre.",
+        "delete_slider_note": "Mantén pulsada la tecla de borrar para abrir un deslizador con la última palabra seleccionada, arrastra a izquierda o derecha para ajustar cuántas palabras se marcan y suelta para borrarlas. Tocar sigue borrando un carácter.",
     },
     "values-hu": {
         "delete_slider": "Törlőcsúszka",
-        "delete_slider_note": "Húzd a törlőbillentyűt balra a szavak kijelöléséhez, és engedd el a törléshez; jobbra visszahúzva megszűnik a kijelölés. A koppintás és a nyomva tartás a megszokott módon működik.",
+        "delete_slider_note": "Tartsd nyomva a törlőbillentyűt a csúszka megnyitásához az utolsó szó kijelölésével, húzd balra vagy jobbra a kijelölt szavak számának állításához, és engedd el a törléshez. A koppintás továbbra is egy karaktert töröl.",
     },
     "values-de": {
         "delete_slider": "Lösch-Schieberegler",
-        "delete_slider_note": "Ziehe die Löschtaste nach links, um Wörter zu markieren und beim Loslassen zu löschen; zurück nach rechts hebt die Markierung auf. Tippen und Halten funktionieren wie bisher.",
+        "delete_slider_note": "Halte die Löschtaste gedrückt, um einen Schieberegler mit dem letzten Wort markiert zu öffnen, ziehe nach links oder rechts, um die Anzahl der markierten Wörter anzupassen, und lasse los, um sie zu löschen. Tippen löscht weiterhin ein Zeichen.",
     },
     "values-fr": {
         "delete_slider": "Curseur d’effacement",
-        "delete_slider_note": "Glissez la touche d’effacement vers la gauche pour sélectionner des mots et les effacer en relâchant ; glissez vers la droite pour désélectionner. Toucher et maintenir fonctionnent comme avant.",
+        "delete_slider_note": "Maintenez la touche d’effacement pour ouvrir un curseur avec le dernier mot sélectionné, glissez vers la gauche ou la droite pour ajuster le nombre de mots marqués, puis relâchez pour les effacer. Toucher efface toujours un caractère.",
     },
     "values-it": {
         "delete_slider": "Cursore di cancellazione",
-        "delete_slider_note": "Trascina il tasto di cancellazione a sinistra per selezionare le parole e cancellarle al rilascio; trascina a destra per deselezionare. Tocco e pressione prolungata funzionano come prima.",
+        "delete_slider_note": "Tieni premuto il tasto di cancellazione per aprire un cursore con l’ultima parola selezionata, trascina a sinistra o a destra per regolare quante parole sono marcate e rilascia per cancellarle. Il tocco cancella ancora un carattere.",
     },
     "values-pt-rBR": {
         "delete_slider": "Deslizador de exclusão",
-        "delete_slider_note": "Arraste a tecla de apagar para a esquerda para selecionar palavras e apagá-las ao soltar; arraste de volta para a direita para desmarcar. Tocar e segurar continuam como antes.",
+        "delete_slider_note": "Segure a tecla de apagar para abrir um deslizador com a última palavra selecionada, arraste para a esquerda ou para a direita para ajustar quantas palavras estão marcadas e solte para apagá-las. Tocar continua apagando um caractere.",
     },
     "values-pl": {
         "delete_slider": "Suwak usuwania",
-        "delete_slider_note": "Przeciągnij klawisz usuwania w lewo, aby zaznaczać słowa i usuwać je po zwolnieniu; przeciągnięcie z powrotem w prawo cofa zaznaczenie. Dotknięcie i przytrzymanie działają jak wcześniej.",
+        "delete_slider_note": "Przytrzymaj klawisz usuwania, aby otworzyć suwak z zaznaczonym ostatnim słowem, przeciągnij w lewo lub w prawo, aby dostosować liczbę zaznaczonych słów, i zwolnij, aby je usunąć. Dotknięcie nadal usuwa jeden znak.",
     },
     "values-nl": {
         "delete_slider": "Verwijder-schuifregelaar",
-        "delete_slider_note": "Sleep de verwijdertoets naar links om woorden te selecteren en ze bij loslaten te verwijderen; sleep terug naar rechts om te deselecteren. Tikken en ingedrukt houden werken als voorheen.",
+        "delete_slider_note": "Houd de verwijdertoets ingedrukt om een schuifregelaar te openen met het laatste woord geselecteerd, sleep naar links of rechts om het aantal gemarkeerde woorden aan te passen en laat los om ze te verwijderen. Tikken verwijdert nog steeds één teken.",
     },
 }
 
