@@ -293,6 +293,10 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
       clearPasteCurrent();
       return null;
     }
+    // One slot, as on iOS: the newest item discards the older one, so nothing
+    // older waits behind it to appear after pasting.
+    ClipCandidate other = chosen == clip ? shot : clip;
+    if (other != null && !other.id.equals(chosen.id)) pasteOffer.consume(other.id);
     pasteId = chosen.id;
     pasteText = chosen.text;
     pasteUri = chosen.uri;
