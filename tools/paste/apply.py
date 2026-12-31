@@ -410,6 +410,7 @@ edit(
       subtitleWidth = paint.measureText(subtitle);
     }
     float textX;
+    Paint.Align align;
     if (pasteThumb != null) {
       float thumbSize = cell.height() - 20;
       float textWidth = Math.max(titleWidth, subtitleWidth);
@@ -424,19 +425,22 @@ edit(
       c.drawBitmap(pasteThumb, null, dst, paint);
       c.restore();
       textX = startX + thumbSize + 24;
-      paint.setTextAlign(Paint.Align.LEFT);
+      align = Paint.Align.LEFT;
     } else {
       textX = cell.centerX();
-      paint.setTextAlign(Paint.Align.CENTER);
+      align = Paint.Align.CENTER;
     }
+    // fill() resets the paint, so the alignment goes after it, not before.
     fill(Color.BLACK);
     paint.setTypeface(font);
     paint.setTextSize(44);
+    paint.setTextAlign(align);
     c.drawText(title, textX, cell.centerY() + (subtitle == null ? 15 : -6), paint);
     if (subtitle != null) {
       fill(Color.rgb(108, 108, 118));
       paint.setTypeface(font);
       paint.setTextSize(30);
+      paint.setTextAlign(align);
       c.drawText(subtitle, textX, cell.centerY() + 36, paint);
     }
   }
