@@ -1,3 +1,28 @@
+# iOS Keyboard for Android (fork de Soyunpelotilla)
+
+Teclado estilo iPhone para Android 13+, del autor [Yxonyx](https://github.com/Yxonyx/ios-keyboard-for-android),
+con un solo cambio propio, el **cambio 1**:
+
+- Arriba del teclado sale lo más reciente que hayas copiado: texto (con «Pegar desde [app]»
+  si se sabe el origen; si no, solo el texto), una imagen copiada o tu última captura de los
+  últimos minutos, con su miniatura y «Foto / Pegar imagen» o «Foto / Pegar captura».
+- Al tocarlo se pega y desaparece; lo ya pegado no vuelve a salir al cerrar y abrir el teclado.
+- Las capturas recientes son un ajuste apagado por defecto (Ajustes → Corrección y sugerencias);
+  al activarlo pide permiso de fotos. Sin historial. Las imágenes solo se ofrecen en apps que
+  aceptan pegar imágenes.
+
+**Descarga:** la APK firmada de la última versión está en
+[Releases de este fork](https://github.com/Soyunpelotilla/ios-keyboard-for-android/releases).
+Cada día se comprueba si el autor publicó una versión nueva; si la hay, se reaplica el cambio 1,
+se pasa las pruebas y se publica firmada con la clave de este fork. Si el parche deja de encajar,
+no se publica nada. La primera instalación no va encima de la del autor (firma distinta): hay que
+desinstalarla antes y volver a activar el teclado. Después actualiza encima siempre.
+
+El parche vive en [`tools/paste/`](tools/paste/apply.py). Todo lo demás es del autor, con su
+licencia GPL-3.0-only. Debajo, su README original.
+
+---
+
 # iOS Keyboard for Android
 
 <img src="docs/images/app-icon.svg" width="88" height="88" alt="iOS Keyboard for Android app icon" />
@@ -22,7 +47,7 @@ from row rules and icons are drawn in code.
 
 ## Download and install
 
-1. Download the signed APK from [GitHub Releases](https://github.com/Yxonyx/ios-keyboard-for-android/releases).
+1. Download the signed APK from [GitHub Releases](https://github.com/Soyunpelotilla/ios-keyboard-for-android/releases).
 2. Install it, open the app, and enable it in Android keyboard settings.
 3. Choose it in the system keyboard picker. Hold the space bar to cycle through
    the typing languages selected in settings.
