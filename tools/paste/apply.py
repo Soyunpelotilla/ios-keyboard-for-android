@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fork change 1 (paste offers) applied to a fresh upstream checkout.
+"""Fork changes 1 (paste offers) and 2 (delete slider) on a fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
 this script fails and the workflow publishes nothing. Running it twice changes
@@ -624,6 +624,429 @@ for folder, values in LOCALES.items():
     if text != original:
         path.write_text(text, encoding="utf-8")
         changed.append(str(path.relative_to(ROOT)))
+
+# ---------------------------------------------------------------- change 2: delete slider
+# Dragging delete left turns its row into a slider: words before the cursor get
+# selected one by one (one tick and one haptic per word), dragging back right
+# deselects, and releasing deletes the selection. Tap and hold-repeat are kept:
+# with the gesture enabled the first deletion waits for release (tap) or for the
+# repeat delay (hold), so starting the drag never deletes a stray character.
+
+edit(
+    view,
+    """    default void deleteWord() {
+      delete();
+    }
+""",
+    """    default void deleteWord() {
+      delete();
+    }
+
+    /** Delete-slider gesture started; returns how many words can be selected, 0 if unavailable. */
+    default int deleteSlideStart() {
+      return 0;
+    }
+
+    /** Select that many words before the cursor; false if the field refused the selection. */
+    default boolean deleteSlideTo(int words) {
+      return false;
+    }
+
+    /** Gesture released: delete the selection when committing, otherwise restore the cursor. */
+    default void deleteSlideEnd(boolean commit) {}
+""",
+)
+edit(
+    view,
+    "  private int stripSlot = -1, deleteRepeats;",
+    """  private int stripSlot = -1, deleteRepeats;
+  // Fork change 2: delete-slider gesture state.
+  private float deleteDownX, deleteDownY, deleteThumbX, deleteThumbHome, deleteThumbWidth;
+  private RectF deleteRow;
+  private boolean deleteDeferred, deleteSlideActive, deleteSlideTried;
+  private int deleteSlideWords, deleteSlideMax;""",
+)
+edit(
+    view,
+    """            boolean words = imeMode && !privateEditor && ++deleteRepeats > 14;""",
+    """            deleteDeferred = false;
+            boolean words = imeMode && !privateEditor && ++deleteRepeats > 14;""",
+)
+edit(
+    view,
+    """    for (Key k : keys(page)) {
+      boolean down = pressed == k || (popupKey != null && k.label.equals(popupKey));""",
+    """    for (Key k : keys(page)) {
+      // Fork change 2: while sliding, the whole delete row is the slider track.
+      if (deleteSlideActive && Math.abs(k.rect.centerY() - deleteRow.centerY()) < 1) continue;
+      boolean down = pressed == k || (popupKey != null && k.label.equals(popupKey));""",
+)
+edit(
+    view,
+    """    if (imeMode && privateEditor) {
+      c.save();
+      c.translate(127.5f, 2436);""",
+    """    if (deleteSlideActive) drawDeleteSlider(c, dark);
+    if (imeMode && privateEditor) {
+      c.save();
+      c.translate(127.5f, 2436);""",
+)
+edit(
+    view,
+    "  /** iPhone-style callout above a pressed character key. */\n"
+    "  private void drawKeyPreview(Canvas c, Key k, boolean dark) {",
+    '''  private boolean deleteGestureEnabled() {
+    return imeMode && !privateEditor && !emojiSearch && settings.enabled("delete_slider", true);
+  }
+
+  /**
+   * Dragging delete left past a small threshold starts the slider and cancels hold-repeat;
+   * each further 90 units selects one more word, dragging back deselects. Returns true when
+   * the move was consumed by the gesture.
+   */
+  private boolean deleteSlideMove(float x, float y) {
+    if (pressed == null || !pressed.label.equals("delete") || !deleteGestureEnabled())
+      return false;
+    float dx = x - deleteDownX, dy = y - deleteDownY;
+    if (!deleteSlideActive) {
+      if (deleteSlideTried || dx > -36 || Math.abs(dx) <= Math.abs(dy)) return false;
+      deleteSlideTried = true;
+      int max = output.deleteSlideStart();
+      if (max <= 0) return false;
+      deleteSlideMax = max;
+      deleteSlideWords = 0;
+      deleteSlideActive = true;
+      handler.removeCallbacks(repeatDelete);
+      float left = pressed.rect.left, right = pressed.rect.right;
+      for (Key k : keys(page))
+        if (Math.abs(k.rect.centerY() - pressed.rect.centerY()) < 1) {
+          left = Math.min(left, k.rect.left);
+          right = Math.max(right, k.rect.right);
+        }
+      deleteRow = new RectF(left, pressed.rect.top, right, pressed.rect.bottom);
+      deleteThumbHome = pressed.rect.centerX();
+      deleteThumbWidth = pressed.rect.width();
+    }
+    int words = dx > -18 ? 0 : Math.min(deleteSlideMax, 1 + (int) ((-dx - 36) / 90));
+    deleteThumbX =
+        Math.max(
+            deleteRow.left + deleteThumbWidth / 2,
+            Math.min(deleteThumbHome, x + deleteThumbHome - deleteDownX));
+    if (words != deleteSlideWords) {
+      if (!output.deleteSlideTo(words)) {
+        // The field refused the selection: fall back to one plain deletion, nothing more.
+        output.deleteSlideEnd(false);
+        deleteSlideActive = false;
+        deleteDeferred = false;
+        pressed = null;
+        erase();
+        if (imeMode) output.shiftCheck();
+        invalidate();
+        return true;
+      }
+      deleteSlideWords = words;
+      if (settings.enabled("haptic", true))
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+    invalidate();
+    return true;
+  }
+
+  /** The delete row as a track: blue fill behind the thumb, one tick per word. */
+  private void drawDeleteSlider(Canvas c, boolean dark) {
+    RectF row = deleteRow;
+    int blue = dark ? 0xff0a84ff : 0xff007aff;
+    fill(dark ? 0x2affffff : 0xf0ffffff);
+    c.drawRoundRect(row, 26, 26, paint);
+    c.save();
+    Path clip = new Path();
+    clip.addRoundRect(row, 26, 26, Path.Direction.CW);
+    c.clipPath(clip);
+    fill(blue);
+    c.drawRect(deleteThumbX, row.top, row.right, row.bottom, paint);
+    for (int i = 0; i < deleteSlideMax; i++) {
+      float tx = deleteThumbHome - 36 - i * 90;
+      if (tx < row.left + 24) break;
+      fill(tx > deleteThumbX ? 0x99ffffff : (dark ? 0x66ffffff : 0xffbfc0c5));
+      c.drawRoundRect(new RectF(tx - 2, row.centerY() - 22, tx + 2, row.centerY() + 22), 2, 2, paint);
+    }
+    c.restore();
+    RectF thumb =
+        new RectF(
+            deleteThumbX - deleteThumbWidth / 2,
+            row.top,
+            deleteThumbX + deleteThumbWidth / 2,
+            row.bottom);
+    fill(blue);
+    paint.setShadowLayer(10, 0, 3, 0x40000000);
+    c.drawRoundRect(thumb, 26, 26, paint);
+    paint.clearShadowLayer();
+    c.save();
+    c.translate(deleteThumbX, row.centerY());
+    Path p = new Path();
+    p.moveTo(-30, 0);
+    p.lineTo(-12, -22);
+    p.quadTo(-9, -25, -5, -25);
+    p.lineTo(24, -25);
+    p.quadTo(31, -25, 31, -18);
+    p.lineTo(31, 18);
+    p.quadTo(31, 25, 24, 25);
+    p.lineTo(-5, 25);
+    p.quadTo(-9, 25, -12, 22);
+    p.close();
+    // 0xfffffffe: pure white on the blue thumb, outside the dark-theme colour mapping.
+    fill(0xfffffffe);
+    paint.setStyle(Paint.Style.STROKE);
+    paint.setStrokeWidth(4.5f);
+    paint.setStrokeCap(Paint.Cap.ROUND);
+    paint.setStrokeJoin(Paint.Join.ROUND);
+    c.drawPath(p, paint);
+    c.drawLine(-3, -9, 14, 9, paint);
+    c.drawLine(-3, 9, 14, -9, paint);
+    c.restore();
+  }
+
+  private void cancelDeleteSlide() {
+    if (deleteSlideActive) output.deleteSlideEnd(false);
+    deleteSlideActive = false;
+    deleteDeferred = false;
+  }
+
+  /** iPhone-style callout above a pressed character key. */
+  private void drawKeyPreview(Canvas c, Key k, boolean dark) {''',
+)
+edit(
+    view,
+    """  public void refreshSettings() {
+    handler.removeCallbacksAndMessages(null);""",
+    """  public void refreshSettings() {
+    cancelDeleteSlide();
+    handler.removeCallbacksAndMessages(null);""",
+)
+edit(
+    view,
+    """      handler.removeCallbacksAndMessages(null);
+      if (pressed != null && !longPressed) commit(pressed);""",
+    """      handler.removeCallbacksAndMessages(null);
+      if (deleteSlideActive) cancelDeleteSlide();
+      else if (pressed != null && !longPressed) {
+        if (deleteDeferred && pressed.label.equals("delete")) erase();
+        deleteDeferred = false;
+        commit(pressed);
+      }""",
+)
+edit(
+    view,
+    """        if (pressed.label.equals("delete")) {
+          deleteRepeats = 0;
+          erase();
+          handler.postDelayed(repeatDelete, settings.number("delete_delay", 380));""",
+    """        if (pressed.label.equals("delete")) {
+          deleteRepeats = 0;
+          deleteDownX = x;
+          deleteDownY = y;
+          deleteSlideTried = false;
+          // With the slider enabled the first deletion waits for release or the
+          // repeat delay, so dragging left never deletes a stray character first.
+          deleteDeferred = deleteGestureEnabled();
+          if (!deleteDeferred) erase();
+          handler.postDelayed(repeatDelete, settings.number("delete_delay", 380));""",
+)
+edit(
+    view,
+    """      } else if (slidingText && !longPressed) {""",
+    """      } else if (deleteSlideMove(x, y)) {
+        // consumed by the delete-slider gesture
+      } else if (slidingText && !longPressed) {""",
+)
+edit(
+    view,
+    """      } else if (pressed != null && !longPressed) commit(pressed);
+      boolean deleted = pressed != null && pressed.label.equals("delete");""",
+    """      } else if (deleteSlideActive) {
+        output.deleteSlideEnd(true);
+        deleteSlideActive = false;
+        deleteDeferred = false;
+      } else if (pressed != null && !longPressed) {
+        if (deleteDeferred && pressed.label.equals("delete")) erase();
+        deleteDeferred = false;
+        commit(pressed);
+      } else deleteDeferred = false;
+      boolean deleted = pressed != null && pressed.label.equals("delete");""",
+)
+edit(
+    view,
+    """    if (action == MotionEvent.ACTION_CANCEL) {
+      handler.removeCallbacksAndMessages(null);""",
+    """    if (action == MotionEvent.ACTION_CANCEL) {
+      cancelDeleteSlide();
+      handler.removeCallbacksAndMessages(null);""",
+)
+edit(
+    view,
+    """  protected void onDetachedFromWindow() {
+    settings.prefs.unregisterOnSharedPreferenceChangeListener(settingsListener);""",
+    """  protected void onDetachedFromWindow() {
+    cancelDeleteSlide();
+    settings.prefs.unregisterOnSharedPreferenceChangeListener(settingsListener);""",
+)
+
+# Service side: word boundaries before the cursor, selection, delete on release.
+edit(
+    service,
+    "  private boolean inputViewActive;",
+    """  private boolean inputViewActive;
+  // Fork change 2: delete-slider selection state.
+  private int slideCursor = -1, slideWords;
+  private int[] slideLengths = new int[0];""",
+)
+edit(
+    service,
+    """  @Override
+  public void shiftCheck() {""",
+    '''  /**
+   * Fork change 2: prepares word-by-word selection before the cursor. Returns how many words
+   * can be selected, or 0 when unavailable (search, password, existing selection, no text).
+   * The composition is finished first so the word in progress is never corrupted.
+   */
+  @Override
+  public int deleteSlideStart() {
+    endDictation();
+    slideCursor = -1;
+    slideWords = 0;
+    slideLengths = new int[0];
+    if (searching || sensitive || !settings.enabled("delete_slider", true)) return 0;
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return 0;
+    CharSequence selected = ic.getSelectedText(0);
+    if (selected != null && selected.length() > 0) return 0;
+    composition.finish();
+    SurroundingText surrounding = ic.getSurroundingText(0, 0, 0);
+    if (surrounding == null || surrounding.getOffset() < 0) return 0;
+    int cursor = surrounding.getOffset() + surrounding.getSelectionEnd();
+    if (cursor != surrounding.getOffset() + surrounding.getSelectionStart()) return 0;
+    CharSequence before = ic.getTextBeforeCursor(4096, 0);
+    if (before == null || before.length() == 0) return 0;
+    String value = before.toString();
+    java.util.List<Integer> lengths = new java.util.ArrayList<>();
+    int end = value.length();
+    while (end > 0 && lengths.size() < 24) {
+      int start = end;
+      while (start > 0
+          && Character.isWhitespace(value.charAt(start - 1))
+          && value.charAt(start - 1) != '\\n') start--;
+      int word = start;
+      while (word > 0 && Character.isLetterOrDigit(value.codePointBefore(word)))
+        word = value.offsetByCodePoints(word, -1);
+      if (word == start) {
+        // Punctuation, newline or emoji: one grapheme step, never across a word.
+        if (start == 0) break;
+        word = removeLast(value.substring(0, start)).length();
+      }
+      if (word == end || value.length() - word > cursor) break;
+      lengths.add(value.length() - word);
+      end = word;
+    }
+    if (lengths.isEmpty()) return 0;
+    slideCursor = cursor;
+    slideLengths = lengths.stream().mapToInt(Integer::intValue).toArray();
+    return slideLengths.length;
+  }
+
+  @Override
+  public boolean deleteSlideTo(int words) {
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null || slideCursor < 0) return false;
+    int clamped = Math.max(0, Math.min(words, slideLengths.length));
+    int length = clamped == 0 ? 0 : slideLengths[clamped - 1];
+    boolean ok = ic.setSelection(slideCursor - length, slideCursor);
+    if (ok) slideWords = clamped;
+    return ok;
+  }
+
+  @Override
+  public void deleteSlideEnd(boolean commit) {
+    InputConnection ic = getCurrentInputConnection();
+    if (ic != null && slideCursor >= 0) {
+      if (commit && slideWords > 0) ic.commitText("", 1);
+      else ic.setSelection(slideCursor, slideCursor);
+    }
+    slideCursor = -1;
+    slideWords = 0;
+    slideLengths = new int[0];
+    updateShift();
+    refreshStrip();
+  }
+
+  @Override
+  public void shiftCheck() {''',
+)
+
+# Setting, in the same correction section as the change 1 toggles, on by default.
+edit(
+    settings,
+    """    note(
+        getString(R.string.screenshots_note));""",
+    """    note(
+        getString(R.string.screenshots_note));
+    toggle(getString(R.string.delete_slider), "delete_slider", true);
+    note(
+        getString(R.string.delete_slider_note));""",
+)
+
+SLIDER_LOCALES = {
+    "values": {
+        "delete_slider": "Delete slider",
+        "delete_slider_note": "Drag the delete key left to select words and delete them on release; drag back right to deselect. Tapping and holding delete keep working as before.",
+    },
+    "values-es": {
+        "delete_slider": "Deslizador de borrado",
+        "delete_slider_note": "Arrastra la tecla de borrar a la izquierda para seleccionar palabras y borrarlas al soltar; arrastra de vuelta a la derecha para deseleccionar. Tocar y mantener borrar sigue como siempre.",
+    },
+    "values-hu": {
+        "delete_slider": "Törlőcsúszka",
+        "delete_slider_note": "Húzd a törlőbillentyűt balra a szavak kijelöléséhez, és engedd el a törléshez; jobbra visszahúzva megszűnik a kijelölés. A koppintás és a nyomva tartás a megszokott módon működik.",
+    },
+    "values-de": {
+        "delete_slider": "Lösch-Schieberegler",
+        "delete_slider_note": "Ziehe die Löschtaste nach links, um Wörter zu markieren und beim Loslassen zu löschen; zurück nach rechts hebt die Markierung auf. Tippen und Halten funktionieren wie bisher.",
+    },
+    "values-fr": {
+        "delete_slider": "Curseur d’effacement",
+        "delete_slider_note": "Glissez la touche d’effacement vers la gauche pour sélectionner des mots et les effacer en relâchant ; glissez vers la droite pour désélectionner. Toucher et maintenir fonctionnent comme avant.",
+    },
+    "values-it": {
+        "delete_slider": "Cursore di cancellazione",
+        "delete_slider_note": "Trascina il tasto di cancellazione a sinistra per selezionare le parole e cancellarle al rilascio; trascina a destra per deselezionare. Tocco e pressione prolungata funzionano come prima.",
+    },
+    "values-pt-rBR": {
+        "delete_slider": "Deslizador de exclusão",
+        "delete_slider_note": "Arraste a tecla de apagar para a esquerda para selecionar palavras e apagá-las ao soltar; arraste de volta para a direita para desmarcar. Tocar e segurar continuam como antes.",
+    },
+    "values-pl": {
+        "delete_slider": "Suwak usuwania",
+        "delete_slider_note": "Przeciągnij klawisz usuwania w lewo, aby zaznaczać słowa i usuwać je po zwolnieniu; przeciągnięcie z powrotem w prawo cofa zaznaczenie. Dotknięcie i przytrzymanie działają jak wcześniej.",
+    },
+    "values-nl": {
+        "delete_slider": "Verwijder-schuifregelaar",
+        "delete_slider_note": "Sleep de verwijdertoets naar links om woorden te selecteren en ze bij loslaten te verwijderen; sleep terug naar rechts om te deselecteren. Tikken en ingedrukt houden werken als voorheen.",
+    },
+}
+
+for folder, values in SLIDER_LOCALES.items():
+    path = MAIN / "res" / folder / "strings.xml"
+    text = path.read_text(encoding="utf-8")
+    additions = "".join(
+        f'    <string name="{key}">"{values[key]}"</string>\n'
+        for key in ("delete_slider", "delete_slider_note")
+        if f'name="{key}"' not in text
+    )
+    if additions:
+        if "</resources>" not in text:
+            raise SystemExit(f"PATCH ANCHOR MISSING in {folder}/strings.xml: </resources>")
+        path.write_text(text.replace("</resources>", additions + "</resources>", 1), encoding="utf-8")
+        changed.append(str(path.relative_to(ROOT)))
+
 
 # ---------------------------------------------------------------- privacy doc
 privacy = ROOT / "PRIVACY.md"
