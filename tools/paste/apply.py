@@ -2,8 +2,10 @@
 """Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction),
 4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions),
 6 (automatic dictation punctuation), 7 (hide after search), 8 (better
-predictions: two-word context, recency, taps and personal words) and 9 (a
-magnifying glass instead of the Search label) on a fresh upstream checkout.
+predictions: two-word context, recency, taps and personal words), 9 (a
+magnifying glass instead of the Search label) and 10 (a right arrow instead
+of the Go label, plus a dot key beside the space bar in web fields) on a
+fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
 this script fails and the workflow publishes nothing. Running it twice changes
@@ -4745,6 +4747,191 @@ edit(
 """,
     marker="searchDrawsTheMagnifyingGlass",
 )
+
+# ---------------------------------------------------------------- change 10: Go arrow and web dot
+# Jonás asked for the iPhone browser row: the blue Go key carries a white
+# right arrow instead of its label, and a "." key sits between the space bar
+# and that blue key. The dot is only for single-line web/URL fields (a
+# browser address bar); ordinary text, email and password rows are untouched
+# (email/password already split the space bar for "@" and "." upstream).
+# Search keeps its magnifying glass; Send, Done, Next and a plain return
+# keep their labels. enterLabel still holds the localized "Go" wording.
+
+edit(
+    enter_key,
+    """  /**
+   * Fork change 7: true when the keyboard hides itself after Enter.""",
+    """  /**
+   * Fork change 10: true when the blue return key draws a right arrow
+   * instead of its label. That is only the Go action; Search keeps its
+   * magnifying glass and Send, Done, Next and a plain return keep labels.
+   */
+  static boolean goIcon(int imeOptions) {
+    if ((imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return false;
+    return (imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_GO;
+  }
+
+  /**
+   * Fork change 10: true when a "." key sits between the space bar and the
+   * blue key, as in Safari's address bar. Only single-line web fields: URI
+   * and web edit text. Ordinary text, email, passwords and multi-line web
+   * text keep the upstream bottom row.
+   */
+  static boolean webDot(int inputType) {
+    if ((inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+        || (inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0) return false;
+    int variation = inputType & InputType.TYPE_MASK_VARIATION;
+    return variation == InputType.TYPE_TEXT_VARIATION_URI
+        || variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+  }
+
+  /**
+   * Fork change 7: true when the keyboard hides itself after Enter.""",
+    marker="goIcon",
+)
+
+edit(
+    view,
+    """  public void setSearchEnter(boolean value) {
+    if (searchEnter == value) return;
+    searchEnter = value;
+    invalidate();
+  }""",
+    """  public void setSearchEnter(boolean value) {
+    if (searchEnter == value) return;
+    searchEnter = value;
+    invalidate();
+  }
+
+  // Fork change 10: Go draws a white right arrow instead of its label, and
+  // web fields get a "." key between the space bar and the blue key.
+  private boolean goEnter, webDotKey;
+
+  public void setGoEnter(boolean value) {
+    if (goEnter == value) return;
+    goEnter = value;
+    invalidate();
+  }
+
+  public void setWebDotKey(boolean value) {
+    if (webDotKey == value) return;
+    webDotKey = value;
+    invalidate();
+  }""",
+    marker="private boolean goEnter, webDotKey;",
+)
+edit(
+    view,
+    "    searchEnter = false;\n",
+    "    searchEnter = false;\n    goEnter = false;\n",
+    marker="goEnter = false;",
+)
+edit(
+    view,
+    '    String layout = settings.layout(), wanted = language.code() + layout + addressKeys;\n',
+    '    String layout = settings.layout(), wanted = language.code() + layout + addressKeys + webDotKey;\n',
+    marker="+ webDotKey;",
+)
+edit(
+    view,
+    """        result.add(new Key(".", new RectF(r.right - 118, r.top, r.right, r.bottom)));
+        continue;
+      }""",
+    """        result.add(new Key(".", new RectF(r.right - 118, r.top, r.right, r.bottom)));
+        continue;
+      }
+      if (webDotKey && k.label.equals("space")) {
+        // Fork change 10: Safari's address-bar row. The space bar shrinks by
+        // one key and "." takes the freed slot, sharing the address row's
+        // dot geometry so drawing and hit testing stay together.
+        RectF r = k.rect;
+        result.add(new Key("space", new RectF(r.left, r.top, r.right - 134, r.bottom)));
+        result.add(new Key(".", new RectF(r.right - 118, r.top, r.right, r.bottom)));
+        continue;
+      }""",
+    marker="Fork change 10: Safari's address-bar row",
+)
+edit(
+    view,
+    """              c.drawCircle(-10, -10, 31, paint);
+              c.drawLine(13, 13, 35, 35, paint);
+            } else {""",
+    """              c.drawCircle(-10, -10, 31, paint);
+              c.drawLine(13, 13, 35, 35, paint);
+            } else if (goEnter && blueEnter(k)) {
+              // Fork change 10: the iPhone right arrow, drawn rather than
+              // typeset. enterLabel still holds the localized "Go" wording.
+              paint.setStyle(Paint.Style.STROKE);
+              paint.setStrokeWidth(7);
+              paint.setStrokeCap(Paint.Cap.ROUND);
+              paint.setStrokeJoin(Paint.Join.ROUND);
+              c.drawLine(-36, 0, 32, 0, paint);
+              c.drawLine(9, -23, 32, 0, paint);
+              c.drawLine(9, 23, 32, 0, paint);
+            } else {""",
+    marker="Fork change 10: the iPhone right arrow",
+)
+
+edit(
+    service,
+    """      keyboard.setSearchEnter(
+          EnterKey.searchIcon(info == null ? 0 : info.imeOptions, searching));""",
+    """      keyboard.setSearchEnter(
+          EnterKey.searchIcon(info == null ? 0 : info.imeOptions, searching));
+      keyboard.setGoEnter(EnterKey.goIcon(info == null ? 0 : info.imeOptions));
+      keyboard.setWebDotKey(
+          !searching && info != null && EnterKey.webDot(info.inputType));""",
+    marker="keyboard.setGoEnter(",
+)
+edit(
+    service,
+    "      keyboard.setFieldLayout(false, false);\n",
+    "      keyboard.setFieldLayout(false, false);\n      keyboard.setWebDotKey(false);\n",
+    marker="keyboard.setWebDotKey(false);",
+)
+
+edit(
+    enter_test,
+    "  private static final int WEB =\n",
+    """  @Test public void goDrawsTheRightArrow() {
+    assertTrue(EnterKey.goIcon(EditorInfo.IME_ACTION_GO));
+    assertFalse(EnterKey.goIcon(EditorInfo.IME_ACTION_SEARCH));
+    assertFalse(EnterKey.goIcon(EditorInfo.IME_ACTION_SEND));
+    assertFalse(EnterKey.goIcon(EditorInfo.IME_ACTION_DONE));
+    assertFalse(EnterKey.goIcon(EditorInfo.IME_ACTION_NEXT));
+    assertFalse(EnterKey.goIcon(EditorInfo.IME_ACTION_UNSPECIFIED));
+    assertFalse(EnterKey.goIcon(EditorInfo.IME_ACTION_NONE));
+    assertFalse(
+        EnterKey.goIcon(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_ENTER_ACTION));
+  }
+
+  @Test public void webFieldsGetTheDotKey() {
+    assertTrue(EnterKey.webDot(URI));
+    assertTrue(EnterKey.webDot(WEB));
+  }
+
+  @Test public void otherFieldsKeepTheBottomRow() {
+    assertFalse(EnterKey.webDot(TEXT));
+    assertFalse(
+        EnterKey.webDot(
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS));
+    assertFalse(
+        EnterKey.webDot(
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS));
+    assertFalse(
+        EnterKey.webDot(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));
+    assertFalse(
+        EnterKey.webDot(
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD));
+    assertFalse(EnterKey.webDot(WEB | InputType.TYPE_TEXT_FLAG_MULTI_LINE));
+    assertFalse(EnterKey.webDot(InputType.TYPE_CLASS_NUMBER));
+  }
+
+  private static final int WEB =
+""",
+    marker="goDrawsTheRightArrow",
+)
+
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
