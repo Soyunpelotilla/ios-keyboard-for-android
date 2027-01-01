@@ -2648,6 +2648,36 @@ for folder, values in LEARN_LOCALES.items():
         changed.append(str(path.relative_to(ROOT)))
 
 
+# ------------------------------------------------- suggestion quote marks
+# iOS shows the typed word itself in curly double quotes in Spanish (and
+# Italian); upstream wraps those two in guillemets. French keeps « » with its
+# narrow spaces, as iOS does there, and the low-opening languages are already
+# right. Only the suggestion strip is touched, never settings text.
+languages = JAVA / "Languages.java"
+edit(
+    languages,
+    """        case "es":
+        case "it":
+          return "\\u00ab" + word + "\\u00bb";
+""",
+    "        // Fork: es/it fall through to the curly quotes below, as iOS shows them.\n",
+)
+edit(
+    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/SuggestionQuoteTest.java",
+    """  @Test public void romanceLanguagesUseGuillemets() {
+    assertEquals("«\u202fcafé\u202f»", quote("fr", "café"));
+    assertEquals("«hola»", quote("es", "hola"));
+    assertEquals("«ciao»", quote("it", "ciao"));
+  }""",
+    """  @Test public void romanceLanguagesUseGuillemets() {
+    assertEquals("«\u202fcafé\u202f»", quote("fr", "café"));
+    // Fork: Spanish and Italian show the typed word in curly quotes, as iOS does.
+    assertEquals("\\u201chola\\u201d", quote("es", "hola"));
+    assertEquals("\\u201cciao\\u201d", quote("it", "ciao"));
+  }""",
+)
+
+
 # ---------------------------------------------------------------- privacy doc
 privacy = ROOT / "PRIVACY.md"
 edit(
