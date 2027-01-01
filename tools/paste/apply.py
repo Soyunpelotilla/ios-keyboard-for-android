@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fork changes 1 (paste offers) and 2 (delete slider) on a fresh upstream checkout.
+"""Fork changes 1 (paste offers), 2 (delete slider) and 3 (next-word prediction)
+on a fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
 this script fails and the workflow publishes nothing. Running it twice changes
@@ -1195,6 +1196,665 @@ for folder, values in SLIDER_LOCALES.items():
         changed.append(str(path.relative_to(ROOT)))
 
 
+# ---------------------------------------------------------------- change 3: next word
+# Without a word in progress (opening the keyboard, empty field, after a space)
+# the strip offers three likely next words, as on iOS: sentence starters when
+# the field is empty or a sentence just ended, otherwise fixed frequent pairs
+# for the typing language. The lists are built in, per language, and nothing
+# is learned or stored. While a word is being typed the completion/correction
+# suggestions keep the strip, and a paste offer keeps it too. Only real
+# password fields and emoji search lose it; fields that merely ask for no
+# personalized learning (Muse) keep it, because generic lists learn nothing.
+
+
+def write_new(path, content):
+    if path.exists():
+        if path.read_text(encoding="utf-8") == content:
+            return
+        raise SystemExit(f"PATCH FILE CONFLICT: {path.relative_to(ROOT)} already differs")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    changed.append(str(path.relative_to(ROOT)))
+
+
+NEXT_WORDS_JAVA = '''// SPDX-License-Identifier: GPL-3.0-only
+package hu.keyboard.proof;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Fork change 3: next-word suggestions from fixed frequent-word lists, one per
+ * typing language. Nothing is learned from the user and nothing is stored;
+ * the previous word only selects a list entry for this one suggestion.
+ */
+final class NextWords {
+  // Per language: code, sentence starters, then previous=next,next entries
+  // separated by semicolons. "*" pads short entries with frequent connectors.
+  private static final String[] DATA = {
+    "es\\thola,vale,gracias\\t"
+        + "hola=qué,buenas,perdona;vale=gracias,perfecto,mañana;gracias=por,otra,vez;"
+        + "por=favor,la,el;favor=gracias,vale,perfecto;bueno=pues,vale,gracias;perfecto=gracias,vale,entonces;"
+        + "sí=claro,vale,gracias;si=quieres,puedes,no;no=sé,gracias,pasa;sé=que,lo,si;"
+        + "puedo=ir,hacer,ayudarte;puedes=venir,decirme,ayudarme;quiero=que,ver,ir;"
+        + "quieres=que,venir,hablar;vamos=a,ver,hablar;voy=a,para,con;vas=a,mañana,hoy;"
+        + "estoy=bien,en,de;estás=bien,en,de;está=bien,en,de;es=que,verdad,mejor;"
+        + "son=las,los,muy;muy=bien,bueno,gracias;bien=gracias,y,vale;mal=no,gracias,pero;"
+        + "de=la,el,acuerdo;la=verdad,casa,gente;el=otro,día,que;los=dos,ojos,demás;"
+        + "las=dos,gracias,cosas;un=poco,momento,día;una=vez,cosa,pregunta;"
+        + "que=sí,no,tal;qué=tal,pasa,haces;tal=vez,como,que;como=quieras,estás,siempre;"
+        + "cómo=estás,va,quieres;cuando=puedas,quieras,sea;cuándo=vienes,puedes,quieres;"
+        + "donde=estás,está,quieras;dónde=estás,está,vamos;con=el,la,los;"
+        + "sin=problema,embargo,prisa;para=que,mañana,ti;pero=no,sí,bueno;porque=no,sí,es;"
+        + "a=ver,la,las;en=casa,la,el;al=final,menos,principio;del=todo,día,final;"
+        + "lo=siento,que,mejor;me=gusta,parece,encanta;te=quiero,llamo,escribo;"
+        + "se=puede,ve,nota;nos=vemos,llamamos,vamos;ya=está,vale,lo;"
+        + "todavía=no,sí,estoy;siempre=que,lo,me;nunca=más,se,lo;todo=bien,el,lo;"
+        + "nada=más,gracias,mal;algo=más,que,para;más=tarde,gracias,que;menos=mal,que,de;"
+        + "poco=a,más,antes;mucho=gracias,mejor,más;mejor=que,ahora,mañana;"
+        + "antes=de,que,lo;después=de,lo,hablamos;luego=te,lo,hablamos;"
+        + "pronto=nos,hablamos,te;hoy=no,sí,por;mañana=por,sí,no;ahora=mismo,no,sí;"
+        + "perdona=por,pero,gracias;disculpa=por,pero,gracias;siento=mucho,lo,pero;"
+        + "claro=que,sí,gracias;feliz=cumpleaños,navidad,año;buenas=noches,tardes,gracias;"
+        + "buenos=días,gracias,vale;oye=perdona,qué,mira;mira=esto,qué,aquí;espera=un,que,por;"
+        + "dime=qué,si,cuando;llámame=cuando,por,mañana;escríbeme=cuando,por,mañana;"
+        + "ven=a,cuando,mañana;vienes=mañana,hoy,cuando;hablar=contigo,con,de;"
+        + "hablamos=mañana,luego,cuando;vemos=mañana,luego,pronto;yo=también,no,sí;"
+        + "tú=también,qué,puedes;también=yo,me,puedes;muchas=gracias,veces,cosas;ejemplo=de,como,que;"
+        + "acuerdo=con,vale;verdad=que,es;casa=de,en;vez=que,por;cosa=que,es;"
+        + "entonces=qué,vale,mañana;pues=sí,no,vale;*=que,de,y",
+    "en\\tI,thanks,hello\\t"
+        + "i=am,will,can;thanks=for,so,again;hello=there,thanks,how;thank=you,goodness,heavens;"
+        + "you=are,can,will;are=you,there,ready;can=you,i,we;will=be,do,see;"
+        + "do=you,not,we;not=sure,yet,now;sure=thing,thanks,will;okay=thanks,sure,see;"
+        + "yes=please,thanks,sure;no=thanks,worries,problem;please=let,send,call;"
+        + "let=me,us,know;know=what,that,how;what=about,time,do;when=are,do,you;"
+        + "where=are,is,do;how=are,is,about;why=not,do,is;who=is,are,knows;"
+        + "the=best,first,other;a=little,lot,bit;an=hour,idea,email;and=then,also,i;"
+        + "but=i,you,not;so=much,far,good;very=much,good,well;much=better,more,thanks;"
+        + "more=than,about,soon;soon=as,possible,please;later=on,today,thanks;today=at,is,please;"
+        + "tomorrow=morning,at,is;morning=all,thanks;night=all,thanks;"
+        + "good=morning,night,luck;great=thanks,idea,news;perfect=thanks,see,sounds;"
+        + "sounds=good,great,perfect;see=you,what,if;talk=soon,later,to;"
+        + "call=me,you,when;text=me,you,when;send=me,it,you;come=over,here,back;"
+        + "go=to,home,ahead;going=to,home,well;want=to,a,some;need=to,a,some;"
+        + "like=to,it,that;love=it,you,that;sorry=about,for,that;"
+        + "happy=birthday,to,for;for=the,you,me;with=you,me,the;without=you,me,a;"
+        + "about=it,that,the;at=home,the,work;in=the,a,my;on=my,the,a;"
+        + "to=you,me,the;from=me,you,home;of=course,the,us;course=thanks,yes,please;"
+        + "problem=thanks,at,all;*=the,to,and",
+    "hu\\tszia,köszönöm,igen\\t"
+        + "szia=hogy,köszönöm,mi;köszönöm=szépen,hogy,a;igen=persze,köszönöm,rendben;"
+        + "persze=hogy,köszönöm,rendben;hogy=vagy,van,hívnak;vagy=jól,otthon,kész;"
+        + "jól=vagyok,köszönöm,van;én=vagyok,nem,is;vagyok=jól,otthon,kész;"
+        + "nem=tudom,tudok,akarok;tudom=hogy,mi,hol;tudok=menni,segíteni,beszélni;"
+        + "akarok=menni,látni,beszélni;te=vagy,tudsz,akarsz;tudsz=jönni,segíteni,beszélni;"
+        + "akarsz=jönni,beszélni,hogy;mi=újság,beszélünk,találkozunk;"
+        + "beszélünk=holnap,később,amikor;találkozunk=holnap,később,hamarosan;"
+        + "rendben=köszönöm,akkor,van;akkor=holnap,beszélünk,szia;"
+        + "nagyon=jól,szépen,köszönöm;szépen=kérlek,köszönöm;kérlek=szépen,hogy,segíts;"
+        + "bocsánat=de,köszönöm,érte;sajnálom=nagyon,de,köszönöm;"
+        + "sok=szerencsét,sikert,boldogságot;boldog=születésnapot,karácsonyt,új;"
+        + "szép=napot,estét,hétvégét;jó=reggelt,estét,éjt;"
+        + "mikor=tudsz,akarsz,jössz;hol=vagy,van,voltál;miért=nem,igen,te;"
+        + "ki=van,jön,tudja;és=akkor,én,te;de=én,te,nem;mert=nem,igen,az;"
+        + "is=én,te,nagyon;veled=beszélni,találkozni,holnap;neked=köszönöm,szólok;"
+        + "nekem=jó,segítesz,szólj;ma=nem,igen,este;holnap=reggel,beszélünk,találkozunk;"
+        + "később=beszélünk,találkozunk,köszönöm;hamarosan=beszélünk,találkozunk,köszönöm;"
+        + "már=kész,tudom,köszönöm;még=nem,egyszer,van;mindig=köszönöm,hogy,van;"
+        + "soha=többé,nem,volt;több=idő,mint,nem;kicsit=később,többet;"
+        + "hívj=fel,amikor,holnap;írj=nekem,amikor,holnap;gyere=holnap,amikor,hozzám;"
+        + "beszélni=veled,holnap,később;*=és,hogy,nem",
+    "de\\tich,hallo,danke\\t"
+        + "ich=bin,habe,werde;hallo=und,danke,wie;danke=für,schön,dir;"
+        + "bin=da,fertig,gleich;habe=keine,dir,es;werde=ich,dir,es;"
+        + "du=bist,kannst,hast;bist=du,da,fertig;kannst=du,mir,kommen;"
+        + "hast=du,Zeit,es;wir=sehen,sprechen,kommen;sehen=uns,gleich,morgen;"
+        + "sprechen=wir,morgen,später;ja=gerne,danke,genau;nein=danke,leider,nicht;"
+        + "nicht=so,mehr,schlimm;leider=nicht,heute,keine;gerne=geschehen,danke,bitte;"
+        + "genau=so,richtig,danke;gut=so,danke,gemacht;sehr=gut,schön,viel;"
+        + "schön=dass,zu,danke;viel=Glück,Erfolg,Spaß;alles=Gute,Liebe,okay;"
+        + "morgen=früh,um,wir;heute=Abend,noch,nicht;später=noch,gern,danke;"
+        + "gleich=da,fertig,zurück;bald=wieder,sehen,sprechen;wie=geht,heißt,viel;"
+        + "geht=es,dir,gut;was=machst,gibt,ist;wann=kommst,kannst,geht;"
+        + "wo=bist,ist,warst;warum=nicht,denn,ist;wer=ist,kommt,weiß;"
+        + "der=andere,erste,beste;die=anderen,ersten,besten;das=ist,war,geht;"
+        + "ein=bisschen,wenig,paar;eine=Stunde,Frage,Idee;und=dann,auch,ich;"
+        + "aber=ich,du,nicht;mit=dir,mir,dem;ohne=dich,mich,Problem;"
+        + "für=dich,mich,heute;von=mir,dir,zuhause;zu=Hause,dir,mir;"
+        + "in=der,dem,einer;am=besten,Morgen,Abend;im=Moment,Auto,Büro;"
+        + "zum=Beispiel,Glück,Geburtstag;bitte=sehr,danke,schön;"
+        + "entschuldigung=bitte,aber,danke;tut=mir,leid,bitte;mir=leid,gut,bitte;"
+        + "leid=dass,aber,danke;*=und,ich,das",
+    "fr\\tje,bonjour,merci\\t"
+        + "je=suis,vais,ne;bonjour=et,merci,comment;merci=beaucoup,pour,d'avance;"
+        + "suis=désolé,chez,en;vais=bien,chez,voir;ne=pas,sais,peux;"
+        + "pas=de,encore,grave;sais=pas,que,si;peux=tu,venir,m'aider;"
+        + "tu=es,peux,vas;es=tu,là,prêt;vas=tu,bien,chez;nous=parlons,verrons,allons;"
+        + "on=se,va,parle;se=voit,parle,retrouve;oui=merci,bien,sûr;"
+        + "non=merci,pas,encore;bien=sûr,merci,chez;sûr=que,merci;"
+        + "d'accord=merci,avec,pour;comment=vas,allez,ça;ça=va,marche,ira;"
+        + "va=bien,chez,voir;quand=tu,est,viens;où=es,est,vas;"
+        + "pourquoi=pas,tu,est;qui=est,peut,veut;quoi=de,faire,alors;"
+        + "de=rien,la,le;rien=merci,du,à;la=maison,vérité,prochaine;"
+        + "le=temps,week-end,matin;les=autres,gens,deux;un=peu,moment,instant;"
+        + "une=fois,question,idée;peu=plus,tard,près;plus=tard,que,de;"
+        + "avec=toi,moi,plaisir;sans=problème,toi,moi;pour=toi,moi,demain;"
+        + "mais=oui,non,je;parce=que,oui,non;que=tu,je,ça;aujourd'hui=je,tu,il;"
+        + "demain=matin,soir,on;matin=merci,on,je;soir=on,je,tu;"
+        + "bientôt=on,je,à;déjà=merci,fait,vu;encore=merci,une,pas;"
+        + "toujours=merci,pas,chez;jamais=plus,vu,chez;désolé=pour,mais,merci;"
+        + "pardon=mais,merci,pour;s'il=te,vous,plaît;plaît=merci,beaucoup,alors;"
+        + "joyeux=anniversaire,noël;bonne=journée,soirée,nuit;"
+        + "bon=week-end,appétit,courage;appelle=moi,quand,demain;"
+        + "écris=moi,quand,demain;viens=chez,demain,quand;parle=avec,demain,plus;"
+        + "parler=avec,demain,plus;*=de,je,et",
+    "it\\tciao,grazie,sì\\t"
+        + "ciao=come,grazie,ci;grazie=mille,per,di;sì=certo,grazie,va;"
+        + "certo=che,grazie,sì;come=stai,va,vuoi;stai=bene,a,casa;va=bene,di,così;"
+        + "bene=grazie,e,così;io=sono,vado,non;sono=a,di,contento;vado=a,casa,via;"
+        + "tu=sei,puoi,vuoi;sei=a,pronto,libero;puoi=venire,chiamarmi,aiutarmi;"
+        + "vuoi=che,venire,parlare;noi=ci,parliamo,vediamo;ci=vediamo,sentiamo,parliamo;"
+        + "vediamo=domani,dopo,presto;parliamo=domani,dopo,quando;"
+        + "sentiamo=domani,dopo,presto;no=grazie,so,posso;non=so,posso,voglio;"
+        + "so=che,se,come;posso=venire,fare,aiutarti;voglio=che,vedere,andare;"
+        + "molto=bene,grazie,meglio;meglio=così,domani,adesso;adesso=non,sì,ci;"
+        + "oggi=non,sì,ci;domani=mattina,ci,ti;mattina=ci,ti,grazie;"
+        + "dopo=ci,ti,parliamo;presto=ci,ti,grazie;già=fatto,grazie,detto;"
+        + "ancora=grazie,una,non;sempre=grazie,che,ci;mai=più,visto,stato;"
+        + "di=nuovo,che,accordo;nuovo=grazie,ci,di;che=sì,no,cosa;"
+        + "cosa=fai,dici,vuoi;quando=puoi,vuoi,sei;dove=sei,è,vuoi;"
+        + "perché=no,sì,non;chi=è,può,vuole;con=te,me,piacere;"
+        + "senza=problema,te,me;per=favore,te,domani;favore=grazie,puoi;"
+        + "ma=sì,no,io;anche=io,tu,me;pure=tu,io,grazie;scusa=ma,per,grazie;"
+        + "mi=dispiace,piace,sembra;dispiace=molto,ma,grazie;"
+        + "piace=molto,anche,grazie;auguri=di,per,grazie;"
+        + "buon=compleanno,viaggio,appetito;buona=giornata,serata,notte;"
+        + "chiamami=quando,domani,per;scrivimi=quando,domani,per;"
+        + "vieni=a,domani,quando;parlare=con,domani,dopo;*=che,di,e",
+    "pt\\toi,obrigado,sim\\t"
+        + "oi=tudo,obrigado,como;obrigado=por,muito,pela;sim=claro,obrigado,pode;"
+        + "claro=que,obrigado,pode;tudo=bem,certo,obrigado;bem=obrigado,e,você;"
+        + "como=você,está,vai;você=está,pode,quer;está=bem,em,de;"
+        + "pode=vir,me,ser;quer=que,vir,falar;eu=estou,vou,não;"
+        + "estou=bem,em,de;vou=para,a,com;nós=nos,falamos,vemos;"
+        + "nos=vemos,falamos,ligamos;vemos=amanhã,depois,logo;"
+        + "falamos=amanhã,depois,quando;ligamos=amanhã,depois,quando;"
+        + "não=sei,posso,quero;sei=que,se,como;posso=ir,fazer,ajudar;"
+        + "quero=que,ver,ir;muito=obrigado,bem,melhor;melhor=assim,amanhã,agora;"
+        + "agora=não,sim,a;hoje=não,sim,à;amanhã=de,cedo,a;"
+        + "depois=a,te,falamos;logo=mais,te,falamos;já=está,foi,sei;"
+        + "ainda=não,sim,estou;sempre=que,obrigado,a;nunca=mais,vi,fui;"
+        + "de=novo,que,acordo;novo=obrigado,a,de;que=sim,não,tal;tal=vez,como,que;"
+        + "quando=puder,quiser,for;onde=você,está,quer;por=favor,isso,exemplo;"
+        + "favor=obrigado,pode;exemplo=obrigado,assim,que;com=você,certeza,calma;"
+        + "sem=problema,pressa,você;para=você,amanhã,que;mas=sim,não,eu;"
+        + "porque=não,sim,é;também=eu,você,quero;desculpa=mas,por,obrigado;"
+        + "sinto=muito,mas,obrigado;parabéns=para,por,obrigado;"
+        + "feliz=aniversário,natal,ano;bom=dia,fim,descanso;boa=noite,tarde,sorte;"
+        + "me=liga,chama,escreve;liga=quando,amanhã,para;chama=quando,amanhã,para;"
+        + "vem=aqui,amanhã,quando;falar=com,amanhã,depois;*=que,de,e",
+    "pl\\tja,cześć,dziękuję\\t"
+        + "ja=jestem,nie,też;cześć=jak,dziękuję,co;dziękuję=bardzo,za,ci;"
+        + "jestem=w,już,gotowy;nie=wiem,mogę,chcę;wiem=że,czy,jak;"
+        + "mogę=przyjść,zrobić,pomóc;chcę=żeby,zobaczyć,jechać;"
+        + "ty=jesteś,możesz,chcesz;jesteś=w,gotowy,wolny;"
+        + "możesz=przyjść,zadzwonić,pomóc;chcesz=żeby,przyjść,porozmawiać;"
+        + "my=się,porozmawiamy,zobaczymy;się=zobaczymy,usłyszymy,spotkamy;"
+        + "zobaczymy=jutro,później,wkrótce;porozmawiamy=jutro,później,kiedy;"
+        + "tak=oczywiście,dziękuję,dobrze;oczywiście=że,dziękuję,tak;"
+        + "dobrze=dziękuję,i,tak;bardzo=dobrze,dziękuję,proszę;"
+        + "proszę=bardzo,dziękuję,o;jak=się,masz,leci;co=słychać,robisz,chcesz;"
+        + "kiedy=możesz,chcesz,będziesz;gdzie=jesteś,jest,chcesz;"
+        + "dlaczego=nie,tak,ty;kto=jest,może,chce;że=tak,nie,ty;"
+        + "czy=możesz,chcesz,jesteś;z=tobą,mną,przyjemnością;"
+        + "bez=problemu,ciebie,mnie;dla=ciebie,mnie,jutra;ale=tak,nie,ja;"
+        + "bo=nie,tak,jest;też=ja,ty,chcę;dzisiaj=nie,tak,wieczorem;"
+        + "jutro=rano,się,ci;później=się,ci,porozmawiamy;"
+        + "wkrótce=się,ci,dziękuję;już=jestem,wiem,dziękuję;"
+        + "jeszcze=nie,tak,raz;zawsze=dziękuję,że,się;nigdy=więcej,nie,się;"
+        + "więcej=czasu,nie,niż;trochę=później,więcej,czasu;"
+        + "przepraszam=ale,za,dziękuję;przykro=mi,ale,dziękuję;"
+        + "mi=przykro,dobrze,się;wszystkiego=najlepszego,dobrego,dużo;"
+        + "najlepszego=z,okazji,dziękuję;miłego=dnia,wieczoru,weekendu;"
+        + "dobrego=dnia,wieczoru,weekendu;zadzwoń=kiedy,jutro,do;"
+        + "napisz=kiedy,jutro,do;przyjdź=jutro,kiedy,do;"
+        + "porozmawiać=z,jutro,później;*=i,że,nie",
+    "nl\\tik,hoi,bedankt\\t"
+        + "ik=ben,heb,ga;hoi=hoe,bedankt,alles;bedankt=voor,alvast,je;"
+        + "ben=ik,er,klaar;heb=ik,geen,je;ga=ik,naar,met;je=bent,kunt,wilt;"
+        + "bent=je,er,klaar;kunt=je,komen,me;wilt=je,dat,komen;"
+        + "wij=zien,spreken,komen;we=zien,spreken,komen;"
+        + "zien=elkaar,morgen,snel;spreken=elkaar,morgen,later;"
+        + "elkaar=morgen,snel,spreken;ja=graag,bedankt,zeker;"
+        + "nee=bedankt,helaas,niet;niet=zo,meer,erg;helaas=niet,vandaag,geen;"
+        + "graag=gedaan,bedankt,zeker;zeker=weten,bedankt;goed=zo,bedankt,gedaan;"
+        + "heel=goed,erg,veel;veel=geluk,succes,plezier;geluk=gewenst,ermee,bedankt;"
+        + "alles=goed,oké,wel;oké=bedankt,zie,spreek;prima=bedankt,zie,spreek;"
+        + "hoe=gaat,is,laat;gaat=het,goed,je;het=gaat,is,komt;"
+        + "wat=doe,zeg,wil;wanneer=kom,kun,ga;waar=ben,is,was;"
+        + "waarom=niet,dan,is;wie=is,komt,weet;dat=ik,je,het;"
+        + "met=je,mij,plezier;zonder=probleem,jou,mij;voor=je,mij,morgen;"
+        + "maar=ik,je,niet;omdat=ik,het,niet;ook=ik,je,wil;"
+        + "vandaag=niet,wel,avond;morgen=ochtend,zien,spreken;"
+        + "later=nog,graag,bedankt;snel=weer,zien,spreken;"
+        + "al=bedankt,gedaan,gezien;nog=niet,even,een;altijd=bedankt,wel,er;"
+        + "nooit=meer,gezien,geweest;meer=tijd,dan,niet;even=wachten,kijken,geduld;"
+        + "sorry=maar,voor,bedankt;spijt=me,maar,bedankt;me=spijt,goed,even;"
+        + "gefeliciteerd=met,bedankt,alvast;fijne=dag,avond,weekend;"
+        + "goede=morgen,avond,reis;bel=me,wanneer,morgen;"
+        + "schrijf=me,wanneer,morgen;kom=morgen,wanneer,langs;"
+        + "praten=met,morgen,later;*=en,ik,het",
+  };
+
+  private static Map<String, Map<String, List<String>>> parsed;
+
+  private NextWords() {}
+
+  /** Three proposals; {@code previous} empty means a sentence is starting. */
+  static List<String> suggest(String language, String previous, boolean capitalize) {
+    Map<String, List<String>> words = data().getOrDefault(language, data().get("en"));
+    List<String> result = new ArrayList<>();
+    if (previous == null || previous.isEmpty()) add(result, words.get(""));
+    else {
+      add(result, words.get(previous.toLowerCase(Locale.ROOT)));
+      add(result, words.get("*"));
+      add(result, words.get(""));
+    }
+    if (!capitalize) return result;
+    List<String> capped = new ArrayList<>(result.size());
+    for (String word : result) capped.add(capitalize(word));
+    return capped;
+  }
+
+  private static void add(List<String> result, List<String> candidates) {
+    if (candidates == null) return;
+    for (String word : candidates) {
+      if (result.size() >= 3) return;
+      boolean seen = false;
+      for (String existing : result) seen |= existing.equalsIgnoreCase(word);
+      if (!seen) result.add(word);
+    }
+  }
+
+  private static String capitalize(String word) {
+    if (word.isEmpty() || Character.isUpperCase(word.codePointAt(0))) return word;
+    int first = word.offsetByCodePoints(0, 1);
+    return word.substring(0, first).toUpperCase(Locale.ROOT) + word.substring(first);
+  }
+
+  private static Map<String, Map<String, List<String>>> data() {
+    if (parsed != null) return parsed;
+    Map<String, Map<String, List<String>>> all = new HashMap<>();
+    for (String line : DATA) {
+      String[] fields = line.split("\\t", -1);
+      Map<String, List<String>> words = new HashMap<>();
+      words.put("", List.of(fields[1].split(",")));
+      for (String entry : fields[2].split(";")) {
+        int equals = entry.indexOf('=');
+        words.put(entry.substring(0, equals), List.of(entry.substring(equals + 1).split(",")));
+      }
+      all.put(fields[0], words);
+    }
+    parsed = all;
+    return parsed;
+  }
+}
+'''
+
+write_new(JAVA / "NextWords.java", NEXT_WORDS_JAVA)
+write_new(
+    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/NextWordsTest.java",
+    '''// SPDX-License-Identifier: GPL-3.0-only
+package hu.keyboard.proof;
+
+import static org.junit.Assert.*;
+
+import java.util.List;
+import org.junit.Test;
+
+public final class NextWordsTest {
+  @Test
+  public void sentenceStartersAreCapitalized() {
+    assertEquals(List.of("Hola", "Vale", "Gracias"), NextWords.suggest("es", "", true));
+    assertEquals(List.of("hola", "vale", "gracias"), NextWords.suggest("es", "", false));
+  }
+
+  @Test
+  public void frequentPairsChain() {
+    assertEquals(List.of("qué", "buenas", "perdona"), NextWords.suggest("es", "Hola", false));
+    assertEquals("tal", NextWords.suggest("es", "qué", false).get(0));
+    assertEquals("favor", NextWords.suggest("es", "por", false).get(0));
+  }
+
+  @Test
+  public void unknownWordsFallBackToConnectors() {
+    assertEquals(List.of("que", "de", "y"), NextWords.suggest("es", "ordenador", false));
+  }
+
+  @Test
+  public void everyLanguageOffersThree() {
+    for (String language : List.of("en", "hu", "de", "fr", "es", "it", "pt", "pl", "nl")) {
+      assertEquals(3, NextWords.suggest(language, "", true).size());
+      assertEquals(3, NextWords.suggest(language, "gracias", false).size());
+    }
+  }
+}
+''',
+)
+
+# View: next words share the strip, below dictation, paste and completions.
+edit(
+    view,
+    """    /** A suggestion strip slot was tapped; null pastes the offered clipboard text. */
+    default void pick(String value) {}""",
+    """    /** A suggestion strip slot was tapped; null pastes the offered clipboard text. */
+    default void pick(String value) {}
+
+    /** A next-word proposal was tapped; insert it with its space. */
+    default void pickNextWord(String value) {}""",
+)
+edit(
+    view,
+    "  // True while the window blurs what is behind it; the tint then can be lighter (frosted glass).\n",
+    """  // Fork change 3: next-word proposals for when no word is in progress.
+  private String[] nextWords = new String[3];
+
+  public void showNextWords(List<String> values) {
+    nextWords = new String[3];
+    if (values != null)
+      for (int i = 0; i < Math.min(3, values.size()); i++) nextWords[i] = values.get(i);
+    if (stripShown && hasNextWords()) stripLatched = true;
+    invalidate();
+  }
+
+  private boolean hasNextWords() {
+    if (passwordEditor || emojiSearch) return false;
+    for (String word : nextWords) if (word != null) return true;
+    return false;
+  }
+
+  /** Next words show only while nothing else owns the strip. */
+  private boolean nextWordMode() {
+    return dictation == null
+        && clipPreview == null
+        && suggestions.typed().isEmpty()
+        && hasNextWords();
+  }
+  // True while the window blurs what is behind it; the tint then can be lighter (frosted glass).
+""",
+)
+edit(
+    view,
+    "    return stripLatched && suggestions.typed().isEmpty() && clipPreview == null;",
+    "    return stripLatched && suggestions.typed().isEmpty() && clipPreview == null && !nextWordMode();",
+)
+edit(
+    view,
+    """  public boolean stripVisible() {
+    if (!imeMode || privateEditor) return false;""",
+    """  public boolean stripVisible() {
+    if (!imeMode) return false;
+    // Next words are generic lists, so no-personalized-learning fields keep them,
+    // and keep the strip's room while typing so the keyboard does not jump.
+    if (nextWordMode()) return stripShown;
+    if (privateEditor) return stripShown && stripLatched && !passwordEditor && !emojiSearch;""",
+)
+edit(
+    view,
+    """    suggestions = CompositionSession.Suggestions.NONE;
+    enterLabel = action;""",
+    """    suggestions = CompositionSession.Suggestions.NONE;
+    nextWords = new String[3];
+    enterLabel = action;""",
+)
+edit(
+    view,
+    "    if (privateEditor) return new String[3];",
+    "    if (privateEditor && !nextWordMode()) return new String[3];",
+)
+edit(
+    view,
+    """    if (suggestions.typed().isEmpty())
+      return new String[] {null, clipPreview, null};""",
+    """    if (nextWordMode()) return nextWords.clone();
+    if (suggestions.typed().isEmpty())
+      return new String[] {null, clipPreview, null};""",
+)
+edit(
+    view,
+    "    boolean idleClip = (dictation != null || suggestions.typed().isEmpty()) && slots[1] != null;",
+    "    boolean idleClip =\n"
+    "        (dictation != null || (suggestions.typed().isEmpty() && clipPreview != null))\n"
+    "            && slots[1] != null;",
+)
+edit(
+    view,
+    """    String[] slots = stripSlots();
+    if (dictation != null || suggestions.typed().isEmpty()) return slots[1] == null ? -1 : 1;""",
+    """    String[] slots = stripSlots();
+    if (dictation != null || (suggestions.typed().isEmpty() && !nextWordMode()))
+      return slots[1] == null ? -1 : 1;""",
+)
+edit(
+    view,
+    """    if (suggestions.typed().isEmpty()) {
+      output.pick(null);
+      return;
+    }""",
+    """    if (nextWordMode()) {
+      String value = stripSlots()[i];
+      if (value != null) output.pickNextWord(value);
+      return;
+    }
+    if (suggestions.typed().isEmpty()) {
+      output.pick(null);
+      return;
+    }""",
+)
+
+# Service: compute proposals from the text before the cursor, never storing it.
+edit(
+    service,
+    """                applyWindowTheme();
+                if (composition != null) {""",
+    """                if ("next_word".equals(k) || "language".equals(k)) refreshStrip();
+                applyWindowTheme();
+                if (composition != null) {""",
+)
+edit(
+    service,
+    """  private void refreshStrip() {
+    if (keyboard == null) return;
+    String preview = updatePasteDisplay();
+    boolean privateField = !inputViewActive || searching || privateEditor(getCurrentInputEditorInfo());
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    stripHandler.removeCallbacks(releaseStrip);
+    if (privateField || !stripEnabled()) keyboard.releaseStripRoom();""",
+    """  private void refreshStrip() {
+    if (keyboard == null) return;
+    String preview = updatePasteDisplay();
+    boolean privateField = !inputViewActive || searching || privateEditor(getCurrentInputEditorInfo());
+    // A paste offer owns the strip; next words only fill it when it is free.
+    List<String> next = preview == null ? nextWordSuggestions() : List.of();
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    keyboard.showNextWords(next);
+    stripHandler.removeCallbacks(releaseStrip);
+    if (!next.isEmpty()) {
+      // Proposals are content, not held room: keep the strip while they show.
+    } else if (!inputViewActive
+        || searching
+        || sensitive
+        || !stripEnabled()
+        || (privateField && !settings.enabled("next_word", true)))
+      keyboard.releaseStripRoom();""",
+)
+edit(
+    service,
+    """      keyboard.showSuggestions(CompositionSession.Suggestions.NONE, null);""",
+    """      keyboard.showSuggestions(CompositionSession.Suggestions.NONE, null);
+      keyboard.showNextWords(List.of());""",
+)
+edit(
+    service,
+    "  @Override\n  public void pick(String value) {",
+    '''  /**
+   * Fork change 3: three likely next words when no word is in progress, from
+   * fixed lists for the typing language. Passwords and emoji search get none;
+   * no-personalized-learning fields (Muse) keep them because the lists are
+   * generic and nothing typed is learned or stored. While a word is being
+   * typed, completion/correction suggestions own the strip instead.
+   */
+  private List<String> nextWordSuggestions() {
+    EditorInfo info = getCurrentInputEditorInfo();
+    if (!inputViewActive
+        || searching
+        || sensitive
+        || info == null
+        || !stripEnabled()
+        || !settings.enabled("next_word", true)
+        || !shown.typed().isEmpty()) return List.of();
+    if ((info.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+        || (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return List.of();
+    int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
+    if (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        || variation == InputType.TYPE_TEXT_VARIATION_URI) return List.of();
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return List.of();
+    CharSequence selected = ic.getSelectedText(0);
+    if (selected != null && selected.length() > 0) return List.of();
+    CharSequence after = ic.getTextAfterCursor(1, 0);
+    if (after != null && after.length() > 0 && Character.isLetterOrDigit(after.charAt(0)))
+      return List.of();
+    CharSequence beforeText = ic.getTextBeforeCursor(128, 0);
+    if (beforeText == null)
+      return NextWords.suggest(settings.language(), "", capitalsAtCursor());
+    String before = beforeText.toString();
+    int end = before.length();
+    while (end > 0 && (before.charAt(end - 1) == ' ' || before.charAt(end - 1) == '\\t')) end--;
+    if (end == 0)
+      return NextWords.suggest(settings.language(), "", capitalsAtCursor());
+    char last = before.charAt(end - 1);
+    // Mid-word or after a number the strip belongs to completions, not next words.
+    if (Character.isLetterOrDigit(last)) return List.of();
+    boolean sentenceStart =
+        last == '.' || last == '!' || last == '?' || last == '…' || last == '\\n'
+            || last == '¿' || last == '¡' || last == '"' || last == '«' || last == '(';
+    String previous = sentenceStart ? "" : previousWord(before.substring(0, end));
+    return NextWords.suggest(
+        settings.language(), previous, sentenceStart && capitalsAtCursor());
+  }
+
+  /** Last word before the cursor, keeping inner apostrophes and hyphens. */
+  private static String previousWord(String before) {
+    int end = before.length();
+    while (end > 0 && !Character.isLetter(before.codePointBefore(end)))
+      end = before.offsetByCodePoints(end, -1);
+    int start = end;
+    while (start > 0) {
+      int cp = before.codePointBefore(start);
+      if (!Character.isLetter(cp) && cp != '\\'' && cp != '’' && cp != '-') break;
+      start = before.offsetByCodePoints(start, -1);
+    }
+    while (start < end && !Character.isLetter(before.codePointAt(start)))
+      start = before.offsetByCodePoints(start, 1);
+    return before.substring(start, end);
+  }
+
+  @Override
+  public void pickNextWord(String value) {
+    endDictation();
+    if (searching || sensitive || value == null || value.isEmpty()) return;
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return;
+    composition.finish();
+    CharSequence before = ic.getTextBeforeCursor(1, 0);
+    String prefix = "";
+    if (before != null && before.length() > 0) {
+      char last = before.charAt(before.length() - 1);
+      if (!Character.isWhitespace(last) && last != '¿' && last != '¡' && last != '('
+          && last != '«' && last != '"') prefix = " ";
+    }
+    ic.commitText(prefix + value + " ", 1);
+    updateShift();
+    refreshStrip();
+  }
+
+  @Override
+  public void pick(String value) {''',
+)
+
+# Setting, next to the delete slider in correction and suggestions, on by default.
+edit(
+    settings,
+    """    toggle(getString(R.string.delete_slider), "delete_slider", true);
+    note(
+        getString(R.string.delete_slider_note));""",
+    """    toggle(getString(R.string.delete_slider), "delete_slider", true);
+    note(
+        getString(R.string.delete_slider_note));
+    toggle(getString(R.string.next_word), "next_word", true);
+    note(
+        getString(R.string.next_word_note));""",
+)
+
+NEXT_WORD_LOCALES = {
+    "values": {
+        "next_word": "Next-word suggestions",
+        "next_word_note": "When no word is being typed, the strip offers likely next words from fixed lists for the typing language. It does not learn from what you write and stores nothing.",
+    },
+    "values-es": {
+        "next_word": "Sugerencias de palabra siguiente",
+        "next_word_note": "Sin palabra en curso, la franja ofrece palabras siguientes probables de listas fijas del idioma. No aprende de lo que escribes ni guarda nada.",
+    },
+    "values-hu": {
+        "next_word": "Következő szó javaslatai",
+        "next_word_note": "Ha nem írsz éppen szót, a sáv a nyelv rögzített listáiból ajánl valószínű következő szavakat. Nem tanul abból, amit írsz, és semmit sem tárol.",
+    },
+    "values-de": {
+        "next_word": "Vorschläge für das nächste Wort",
+        "next_word_note": "Ohne laufendes Wort bietet die Leiste wahrscheinliche nächste Wörter aus festen Listen der Sprache. Sie lernt nicht aus deinem Schreiben und speichert nichts.",
+    },
+    "values-fr": {
+        "next_word": "Suggestions du mot suivant",
+        "next_word_note": "Sans mot en cours, la barre propose des mots suivants probables issus de listes fixes de la langue. Elle n’apprend pas de ce que vous écrivez et ne conserve rien.",
+    },
+    "values-it": {
+        "next_word": "Suggerimenti per la parola successiva",
+        "next_word_note": "Senza una parola in corso, la barra propone parole successive probabili da liste fisse della lingua. Non impara da ciò che scrivi e non conserva nulla.",
+    },
+    "values-pt-rBR": {
+        "next_word": "Sugestões da próxima palavra",
+        "next_word_note": "Sem uma palavra em curso, a barra oferece próximas palavras prováveis de listas fixas do idioma. Não aprende com o que você escreve nem guarda nada.",
+    },
+    "values-pl": {
+        "next_word": "Podpowiedzi następnego słowa",
+        "next_word_note": "Gdy nie wpisujesz słowa, pasek proponuje prawdopodobne następne słowa ze stałych list języka. Nie uczy się z tego, co piszesz, i niczego nie zapisuje.",
+    },
+    "values-nl": {
+        "next_word": "Suggesties voor het volgende woord",
+        "next_word_note": "Zonder lopend woord biedt de balk waarschijnlijke volgende woorden uit vaste lijsten van de taal. Hij leert niet van wat je schrijft en bewaart niets.",
+    },
+}
+
+for folder, values in NEXT_WORD_LOCALES.items():
+    path = MAIN / "res" / folder / "strings.xml"
+    text = path.read_text(encoding="utf-8")
+    additions = "".join(
+        f'    <string name="{key}">"{values[key]}"</string>\n'
+        for key in ("next_word", "next_word_note")
+        if f'name="{key}"' not in text
+    )
+    if additions:
+        if "</resources>" not in text:
+            raise SystemExit(f"PATCH ANCHOR MISSING in {folder}/strings.xml: </resources>")
+        path.write_text(text.replace("</resources>", additions + "</resources>", 1), encoding="utf-8")
+        changed.append(str(path.relative_to(ROOT)))
+
 # ---------------------------------------------------------------- privacy doc
 privacy = ROOT / "PRIVACY.md"
 edit(
@@ -1203,6 +1863,13 @@ edit(
     "| Optional clipboard suggestion | Reads the Android clipboard locally; off by default |\n"
     "| Optional recent-screenshot offer (fork change) | Photo permission only when enabled; "
     "reads only the latest screenshot from the last few minutes, locally, with no history |",
+)
+edit(
+    privacy,
+    "reads only the latest screenshot from the last few minutes, locally, with no history |",
+    "reads only the latest screenshot from the last few minutes, locally, with no history |\n"
+    "| Next-word suggestions (fork change) | Fixed word lists per language, locally; "
+    "does not learn from or store typed text |",
 )
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
