@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction)
-and 4 (on-device learning for those predictions)
+"""Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction),
+4 (on-device learning for those predictions) and 5 (iOS-style emoji suggestions)
 on a fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
@@ -1670,6 +1670,7 @@ edit(
   }
   // True while the window blurs what is behind it; the tint then can be lighter (frosted glass).
 """,
+    marker="private String[] nextWords",
 )
 # stripHeldOnly() exists only on the author's main (after the v0.8.4-preview
 # tag the workflow builds); where it exists, held room must not count while
@@ -1697,6 +1698,7 @@ edit(
     enterLabel = action;""",
     """    suggestions = CompositionSession.Suggestions.NONE;
     nextWords = new String[3];
+    emojiSuggestion = null;
     nextStripLatched = false;
     enterLabel = action;""",
 )
@@ -1736,7 +1738,8 @@ edit(
     }""",
     """    if (nextWordMode()) {
       String value = stripSlots()[i];
-      if (value != null) output.pickNextWord(value);
+      if (value != null && value.equals(emojiSuggestion)) output.pickEmoji(value);
+      else if (value != null) output.pickNextWord(value);
       return;
     }
     if (suggestions.typed().isEmpty()) {
@@ -1774,7 +1777,10 @@ edit_any(
     boolean privateField = !inputViewActive || searching || privateEditor(getCurrentInputEditorInfo());
     // A paste offer owns the strip; next words only fill it when it is free.
     List<String> next = preview == null ? nextWordSuggestions() : List.of();
+    String emoji = preview == null ? emojiSuggestion() : null;
+    if (emoji != null && shown.typed().isEmpty()) next = withEmojiSlot(next, emoji);
     keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    keyboard.showEmojiSuggestion(emoji);
     keyboard.showNextWords(next);
     stripHandler.removeCallbacks(releaseStrip);
     if (!next.isEmpty()) {
@@ -1800,7 +1806,10 @@ edit_any(
     boolean privateField = !inputViewActive || searching || privateEditor(getCurrentInputEditorInfo());
     // A paste offer owns the strip; next words only fill it when it is free.
     List<String> next = preview == null ? nextWordSuggestions() : List.of();
+    String emoji = preview == null ? emojiSuggestion() : null;
+    if (emoji != null && shown.typed().isEmpty()) next = withEmojiSlot(next, emoji);
     keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    keyboard.showEmojiSuggestion(emoji);
     keyboard.showNextWords(next);
     applyHeight();
   }""",
@@ -1811,6 +1820,7 @@ edit(
     service,
     """      keyboard.showSuggestions(CompositionSession.Suggestions.NONE, null);""",
     """      keyboard.showSuggestions(CompositionSession.Suggestions.NONE, null);
+      keyboard.showEmojiSuggestion(null);
       keyboard.showNextWords(List.of());""",
 )
 edit(
@@ -2350,7 +2360,7 @@ edit(
     service,
     '                if ("next_word".equals(k) || "language".equals(k)) refreshStrip();',
     '                if ("next_word".equals(k) || "learn_words".equals(k)\n'
-    '                    || "language".equals(k)) refreshStrip();',
+    '                    || "emoji_suggestions".equals(k) || "language".equals(k)) refreshStrip();',
 )
 
 # Proposals merge learned pairs over the fixed lists, but learned words are
@@ -2441,6 +2451,7 @@ edit(
 
   @Override
   public void pickNextWord(String value) {""",
+    marker="private List<String> nextWords(String previous",
 )
 
 # Learning hooks: word boundaries while typing, strip picks, next-word picks,
@@ -2528,6 +2539,9 @@ edit(
     """    toggle(getString(R.string.next_word), "next_word", true);
     note(
         getString(R.string.next_word_note));
+    toggle(getString(R.string.emoji_suggestions), "emoji_suggestions", true);
+    note(
+        getString(R.string.emoji_suggestions_note));
     toggle(getString(R.string.learn_words), "learn_words", true);
     note(
         getString(R.string.learn_words_note));
@@ -2714,6 +2728,435 @@ edit(
     "phone only; each phone learns its own, nothing is synced, and the settings "
     "screen can delete them.",
 )
+
+
+# ---------------------------------------------------------------- change 5: emoji suggestions
+# iOS-style: a word with a clear emoji (feliz, amor, cumpleaños, café...)
+# offers that emoji in one strip slot; tapping it replaces the word, as iOS
+# does. After the word and a space it can sit beside the next-word proposals
+# (at most one emoji slot, never covering them all) and tapping it replaces
+# the finished word. Fixed maps per typing language, Spanish fullest and a
+# common-words set in the other eight: no network, no learning, nothing
+# stored, and accents/case do not matter (cafe = café, Corazon = corazón).
+# Never in password, private or no-learning fields (so not in Muse either,
+# unlike the generic next-word lists), email, URL, numeric, name/address,
+# no-suggestions or emoji-search fields. A paste offer still owns the strip.
+
+EMOJI_SUGGESTIONS_JAVA = r"""// SPDX-License-Identifier: GPL-3.0-only
+package hu.keyboard.proof;
+
+import java.text.Normalizer;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Fork change 5: iOS-style emoji suggestions from fixed word maps per typing
+ * language. Lookup ignores case and accents, so "cafe", "café" and "CAFÉ"
+ * all offer the same emoji. Nothing is learned or stored.
+ */
+final class EmojiSuggestions {
+  private static final Map<String, String> DATA =
+      Map.ofEntries(
+        Map.entry("es", "feliz=😊 contento=😊 contenta=😊 alegría=😄 alegre=😄 triste=😢 llorar=😭 lágrimas=😭 risa=😂 reír=😂 carcajada=🤣 enfadado=😠 enfadada=😠 enojado=😠 cabreado=😡 miedo=😨 asustado=😱 asustada=😱 sorpresa=😲 sorprendido=😲 enamorado=😍 enamorada=😍 amor=❤️ corazón=❤️ beso=😘 abrazo=🤗 gracias=🙏 perdón=🙏 suerte=🍀 sueño=😴 cansado=😩 cansada=😩 dormido=😴 vergüenza=🙈 loco=🤪 loca=🤪 listo=🤓 guapo=😎 guapa=😍 enfermo=🤒 enferma=🤒 dolor=🤕 fiebre=🌡️ resfriado=🤧 mareo=😵 muerto=💀 bebé=👶 niño=👦 niña=👧 hombre=👨 mujer=👩 madre=👩 padre=👨 abuelo=👴 abuela=👵 familia=👨‍👩‍👧 amigos=👯 novio=💑 novia=💑 pareja=💑 boda=💍 matrimonio=💒 cumpleaños=🎂 fiesta=🎉 regalo=🎁 navidad=🎄 vacaciones=🏖️ playa=🏖️ viaje=✈️ perro=🐶 gato=🐱 pájaro=🐦 pez=🐟 caballo=🐴 vaca=🐮 cerdo=🐷 pollo=🐔 pato=🦆 conejo=🐰 ratón=🐭 oso=🐻 león=🦁 tigre=🐯 mono=🐵 elefante=🐘 jirafa=🦒 cebra=🦓 tortuga=🐢 serpiente=🐍 rana=🐸 mariposa=🦋 abeja=🐝 hormiga=🐜 araña=🕷️ pulpo=🐙 ballena=🐳 tiburón=🦈 pingüino=🐧 búho=🦉 zorro=🦊 lobo=🐺 ciervo=🦌 cabra=🐐 oveja=🐑 café=☕ té=🍵 cerveza=🍺 vino=🍷 agua=💧 leche=🥛 zumo=🧃 refresco=🥤 pizza=🍕 hamburguesa=🍔 patatas=🍟 bocadillo=🥪 taco=🌮 burrito=🌯 sushi=🍣 pasta=🍝 arroz=🍚 pan=🍞 queso=🧀 huevo=🥚 carne=🥩 pescado=🐟 fruta=🍎 manzana=🍎 pera=🍐 plátano=🍌 naranja=🍊 limón=🍋 fresa=🍓 uva=🍇 sandía=🍉 melón=🍈 piña=🍍 mango=🥭 aguacate=🥑 tomate=🍅 patata=🥔 zanahoria=🥕 maíz=🌽 chocolate=🍫 caramelo=🍬 helado=🍦 tarta=🍰 pastel=🍰 galleta=🍪 palomitas=🍿 desayuno=🍳 cena=🍽️ comida=🍽️ hambre=😋 rico=😋 sol=☀️ luna=🌙 estrella=⭐ nube=☁️ lluvia=🌧️ nieve=❄️ viento=💨 tormenta=⛈️ trueno=⚡ relámpago=⚡ fuego=🔥 mar=🌊 ola=🌊 montaña=⛰️ bosque=🌲 árbol=🌳 flor=🌸 rosa=🌹 girasol=🌻 hoja=🍃 tierra=🌍 mundo=🌍 cielo=🌌 arcoíris=🌈 calor=🥵 frío=🥶 primavera=🌸 verano=☀️ otoño=🍂 invierno=❄️ casa=🏠 coche=🚗 moto=🏍️ bici=🚲 bicicleta=🚲 autobús=🚌 tren=🚆 avión=✈️ barco=🚢 teléfono=📱 móvil=📱 ordenador=💻 portátil=💻 tele=📺 televisión=📺 cámara=📷 foto=📸 música=🎵 canción=🎶 guitarra=🎸 piano=🎹 libro=📖 escuela=🏫 trabajo=💼 dinero=💶 euro=💶 banco=🏦 hospital=🏥 iglesia=⛪ hotel=🏨 tienda=🏪 restaurante=🍽️ cine=🎬 fútbol=⚽ baloncesto=🏀 tenis=🎾 deporte=🏃 correr=🏃 nadar=🏊 gimnasio=🏋️ juego=🎮 videojuego=🎮 pelota=⚽ hoy=📅 mañana=🌅 noche=🌙 día=☀️ hora=🕐 reloj=⌚ calendario=📅 sí=✅ vale=👌 perfecto=👌 bien=👍 mal=👎 aplausos=👏 mano=✋ ojos=👀 ojo=👁️ boca=👄 cerebro=🧠 idea=💡 pregunta=❓ aviso=⚠️ peligro=⚠️ prohibido=🚫 gratis=🆓 nuevo=🆕 hola=👋 adiós=👋 salud=🏥"),
+        Map.entry("en", "love=❤️ heart=❤️ happy=😊 glad=😊 sad=😢 angry=😠 tired=😩 sick=🤒 thanks=🙏 thank=🙏 birthday=🎂 fire=🔥 coffee=☕ tea=🍵 beer=🍺 wine=🍷 pizza=🍕 dog=🐶 cat=🐱 bird=🐦 fish=🐟 horse=🐴 sun=☀️ moon=🌙 star=⭐ rain=🌧️ snow=❄️ wind=💨 house=🏠 car=🚗 phone=📱 music=🎵 book=📖 money=💵 work=💼 school=🏫 party=🎉 gift=🎁 christmas=🎄 beach=🏖️ travel=✈️ plane=✈️ football=⚽ soccer=⚽ flower=🌸 tree=🌳 sea=🌊 mountain=⛰️ baby=👶 family=👨‍👩‍👧 friend=🤝 friends=👯 yes=✅ no=❌ good=👍 bad=👎 kiss=😘 hug=🤗 laugh=😂 cry=😭 fear=😨 surprise=😲 luck=🍀 sleep=😴 food=🍽️ hungry=😋 thirsty=🥤 apple=🍎 banana=🍌 cheese=🧀 bread=🍞 egg=🥚 chocolate=🍫 icecream=🍦 cake=🍰 hello=👋 wedding=💍 holiday=🏖️ vacation=🏖️"),
+        Map.entry("de", "liebe=❤️ herz=❤️ glücklich=😊 froh=😊 traurig=😢 wütend=😠 müde=😩 krank=🤒 danke=🙏 geburtstag=🎂 feuer=🔥 kaffee=☕ tee=🍵 bier=🍺 wein=🍷 pizza=🍕 hund=🐶 katze=🐱 vogel=🐦 fisch=🐟 pferd=🐴 sonne=☀️ mond=🌙 stern=⭐ regen=🌧️ schnee=❄️ wind=💨 haus=🏠 auto=🚗 handy=📱 telefon=📱 musik=🎵 buch=📖 geld=💶 arbeit=💼 schule=🏫 party=🎉 geschenk=🎁 weihnachten=🎄 strand=🏖️ reise=✈️ flugzeug=✈️ fußball=⚽ blume=🌸 baum=🌳 meer=🌊 berg=⛰️ baby=👶 familie=👨‍👩‍👧 freund=🤝 ja=✅ nein=❌ gut=👍 schlecht=👎 kuss=😘 umarmung=🤗 lachen=😂 weinen=😭 angst=😨 überraschung=😲 glück=🍀 schlaf=😴 essen=🍽️ hunger=😋 durst=🥤 apfel=🍎 banane=🍌 käse=🧀 brot=🍞 ei=🥚 schokolade=🍫 eis=🍦 kuchen=🍰 hallo=👋 hochzeit=💍 urlaub=🏖️"),
+        Map.entry("fr", "amour=❤️ coeur=❤️ heureux=😊 contente=😊 content=😊 triste=😢 colère=😠 fatigué=😩 malade=🤒 merci=🙏 anniversaire=🎂 feu=🔥 café=☕ thé=🍵 bière=🍺 vin=🍷 pizza=🍕 chien=🐶 chat=🐱 oiseau=🐦 poisson=🐟 cheval=🐴 soleil=☀️ lune=🌙 étoile=⭐ pluie=🌧️ neige=❄️ vent=💨 maison=🏠 voiture=🚗 téléphone=📱 musique=🎵 livre=📖 argent=💶 travail=💼 école=🏫 fête=🎉 cadeau=🎁 noël=🎄 plage=🏖️ voyage=✈️ avion=✈️ football=⚽ fleur=🌸 arbre=🌳 mer=🌊 montagne=⛰️ bébé=👶 famille=👨‍👩‍👧 ami=🤝 oui=✅ non=❌ bien=👍 mal=👎 bisou=😘 câlin=🤗 rire=😂 pleurer=😭 peur=😨 surprise=😲 chance=🍀 sommeil=😴 manger=🍽️ faim=😋 soif=🥤 pomme=🍎 banane=🍌 fromage=🧀 pain=🍞 oeuf=🥚 chocolat=🍫 glace=🍦 gâteau=🍰 bonjour=👋 mariage=💍 vacances=🏖️"),
+        Map.entry("it", "amore=❤️ cuore=❤️ felice=😊 contento=😊 triste=😢 arrabbiato=😠 stanco=😩 malato=🤒 grazie=🙏 compleanno=🎂 fuoco=🔥 caffè=☕ tè=🍵 birra=🍺 vino=🍷 pizza=🍕 cane=🐶 gatto=🐱 uccello=🐦 pesce=🐟 cavallo=🐴 sole=☀️ luna=🌙 stella=⭐ pioggia=🌧️ neve=❄️ vento=💨 casa=🏠 auto=🚗 telefono=📱 musica=🎵 libro=📖 soldi=💶 lavoro=💼 scuola=🏫 festa=🎉 regalo=🎁 natale=🎄 spiaggia=🏖️ viaggio=✈️ aereo=✈️ calcio=⚽ fiore=🌸 albero=🌳 mare=🌊 montagna=⛰️ bambino=👶 famiglia=👨‍👩‍👧 amico=🤝 sì=✅ no=❌ bene=👍 male=👎 bacio=😘 abbraccio=🤗 ridere=😂 piangere=😭 paura=😨 sorpresa=😲 fortuna=🍀 sonno=😴 mangiare=🍽️ fame=😋 sete=🥤 mela=🍎 banana=🍌 formaggio=🧀 pane=🍞 uovo=🥚 cioccolato=🍫 gelato=🍦 torta=🍰 ciao=👋 matrimonio=💍 vacanze=🏖️"),
+        Map.entry("pt", "amor=❤️ coração=❤️ feliz=😊 contente=😊 triste=😢 zangado=😠 cansado=😩 doente=🤒 obrigado=🙏 obrigada=🙏 aniversário=🎂 fogo=🔥 café=☕ chá=🍵 cerveja=🍺 vinho=🍷 pizza=🍕 cachorro=🐶 cão=🐶 gato=🐱 pássaro=🐦 peixe=🐟 cavalo=🐴 sol=☀️ lua=🌙 estrela=⭐ chuva=🌧️ neve=❄️ vento=💨 casa=🏠 carro=🚗 telefone=📱 música=🎵 livro=📖 dinheiro=💶 trabalho=💼 escola=🏫 festa=🎉 presente=🎁 natal=🎄 praia=🏖️ viagem=✈️ avião=✈️ futebol=⚽ flor=🌸 árvore=🌳 mar=🌊 montanha=⛰️ bebê=👶 família=👨‍👩‍👧 amigo=🤝 sim=✅ não=❌ bem=👍 mal=👎 beijo=😘 abraço=🤗 rir=😂 chorar=😭 medo=😨 surpresa=😲 sorte=🍀 sono=😴 comer=🍽️ fome=😋 sede=🥤 maçã=🍎 banana=🍌 queijo=🧀 pão=🍞 ovo=🥚 chocolate=🍫 sorvete=🍦 bolo=🍰 olá=👋 casamento=💍 férias=🏖️"),
+        Map.entry("pl", "miłość=❤️ serce=❤️ szczęśliwy=😊 wesoły=😊 smutny=😢 zły=😠 zmęczony=😩 chory=🤒 dziękuję=🙏 urodziny=🎂 ogień=🔥 kawa=☕ herbata=🍵 piwo=🍺 wino=🍷 pizza=🍕 pies=🐶 kot=🐱 ptak=🐦 ryba=🐟 koń=🐴 słońce=☀️ księżyc=🌙 gwiazda=⭐ deszcz=🌧️ śnieg=❄️ wiatr=💨 dom=🏠 samochód=🚗 telefon=📱 muzyka=🎵 książka=📖 pieniądze=💶 praca=💼 szkoła=🏫 impreza=🎉 prezent=🎁 święta=🎄 plaża=🏖️ podróż=✈️ samolot=✈️ piłka=⚽ kwiat=🌸 drzewo=🌳 morze=🌊 góra=⛰️ dziecko=👶 rodzina=👨‍👩‍👧 przyjaciel=🤝 tak=✅ nie=❌ dobrze=👍 źle=👎 pocałunek=😘 uścisk=🤗 śmiech=😂 płacz=😭 strach=😨 niespodzianka=😲 szczęście=🍀 sen=😴 jedzenie=🍽️ głód=😋 pragnienie=🥤 jabłko=🍎 banan=🍌 ser=🧀 chleb=🍞 jajko=🥚 czekolada=🍫 lody=🍦 ciasto=🍰 cześć=👋 ślub=💍 wakacje=🏖️"),
+        Map.entry("nl", "liefde=❤️ hart=❤️ gelukkig=😊 blij=😊 verdrietig=😢 boos=😠 moe=😩 ziek=🤒 bedankt=🙏 verjaardag=🎂 vuur=🔥 koffie=☕ thee=🍵 bier=🍺 wijn=🍷 pizza=🍕 hond=🐶 kat=🐱 vogel=🐦 vis=🐟 paard=🐴 zon=☀️ maan=🌙 ster=⭐ regen=🌧️ sneeuw=❄️ wind=💨 huis=🏠 auto=🚗 telefoon=📱 muziek=🎵 boek=📖 geld=💶 werk=💼 school=🏫 feest=🎉 cadeau=🎁 kerst=🎄 strand=🏖️ reis=✈️ vliegtuig=✈️ voetbal=⚽ bloem=🌸 boom=🌳 zee=🌊 berg=⛰️ baby=👶 familie=👨‍👩‍👧 vriend=🤝 ja=✅ nee=❌ goed=👍 slecht=👎 kus=😘 knuffel=🤗 lachen=😂 huilen=😭 angst=😨 verrassing=😲 geluk=🍀 slaap=😴 eten=🍽️ honger=😋 dorst=🥤 appel=🍎 banaan=🍌 kaas=🧀 brood=🍞 ei=🥚 chocolade=🍫 ijs=🍦 taart=🍰 hallo=👋 huwelijk=💍 vakantie=🏖️"),
+        Map.entry("hu", "szerelem=❤️ szív=❤️ boldog=😊 vidám=😊 szomorú=😢 dühös=😠 fáradt=😩 beteg=🤒 köszönöm=🙏 születésnap=🎂 tűz=🔥 kávé=☕ tea=🍵 sör=🍺 bor=🍷 pizza=🍕 kutya=🐶 macska=🐱 madár=🐦 hal=🐟 ló=🐴 nap=☀️ hold=🌙 csillag=⭐ eső=🌧️ hó=❄️ szél=💨 ház=🏠 autó=🚗 telefon=📱 zene=🎵 könyv=📖 pénz=💶 munka=💼 iskola=🏫 buli=🎉 ajándék=🎁 karácsony=🎄 strand=🏖️ utazás=✈️ repülő=✈️ foci=⚽ virág=🌸 fa=🌳 tenger=🌊 hegy=⛰️ baba=👶 család=👨‍👩‍👧 barát=🤝 igen=✅ nem=❌ jó=👍 rossz=👎 puszi=😘 ölelés=🤗 nevetés=😂 sírás=😭 félelem=😨 meglepetés=😲 szerencse=🍀 alvás=😴 evés=🍽️ éhség=😋 szomjúság=🥤 alma=🍎 banán=🍌 sajt=🧀 kenyér=🍞 tojás=🥚 csokoládé=🍫 fagylalt=🍦 torta=🍰 szia=👋 esküvő=💍 nyaralás=🏖️"));
+
+  private static final Map<String, Map<String, String>> PARSED = new HashMap<>();
+
+  private EmojiSuggestions() {}
+
+  /** The emoji for a finished word in this language, or null when none is clear. */
+  static String forWord(String language, String word) {
+    if (word == null) return null;
+    String key = normalize(word);
+    if (key.isEmpty()) return null;
+    return map(language).get(key);
+  }
+
+  static int size(String language) {
+    return map(language).size();
+  }
+
+  private static Map<String, String> map(String language) {
+    String lang =
+        language == null ? "en" : language.split("[-_]")[0].toLowerCase(Locale.ROOT);
+    if (!DATA.containsKey(lang)) lang = "en";
+    return PARSED.computeIfAbsent(
+        lang,
+        key -> {
+          Map<String, String> words = new HashMap<>();
+          for (String pair : DATA.get(key).split(" ")) {
+            int at = pair.indexOf('=');
+            if (at > 0) words.put(normalize(pair.substring(0, at)), pair.substring(at + 1));
+          }
+          return words;
+        });
+  }
+
+  /** Lowercase without accents or apostrophes; only plain words match. */
+  static String normalize(String word) {
+    String value =
+        Normalizer.normalize(word.trim().toLowerCase(Locale.ROOT), Normalizer.Form.NFD)
+            .replaceAll("\\p{M}", "")
+            .replace("ß", "ss")
+            .replace("ł", "l")
+            .replace("ø", "o")
+            .replace("đ", "d")
+            .replace("'", "")
+            .replace("’", "");
+    for (int i = 0; i < value.length(); i++)
+      if (!Character.isLetter(value.charAt(i)) && value.charAt(i) != '-') return "";
+    return value;
+  }
+}
+"""
+write_new(JAVA / "EmojiSuggestions.java", EMOJI_SUGGESTIONS_JAVA)
+write_new(
+    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/EmojiSuggestionsTest.java",
+    r"""// SPDX-License-Identifier: GPL-3.0-only
+package hu.keyboard.proof;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public final class EmojiSuggestionsTest {
+  @Test public void spanishWordsOfferTheirEmoji() {
+    assertEquals("😊", EmojiSuggestions.forWord("es", "feliz"));
+    assertEquals("❤️", EmojiSuggestions.forWord("es", "amor"));
+    assertEquals("🎂", EmojiSuggestions.forWord("es", "cumpleaños"));
+    assertEquals("🔥", EmojiSuggestions.forWord("es", "fuego"));
+    assertEquals("🐶", EmojiSuggestions.forWord("es", "perro"));
+    assertEquals("🙏", EmojiSuggestions.forWord("es", "gracias"));
+  }
+
+  @Test public void accentsAndCaseDoNotMatter() {
+    assertEquals("☕", EmojiSuggestions.forWord("es", "cafe"));
+    assertEquals("☕", EmojiSuggestions.forWord("es", "café"));
+    assertEquals("☕", EmojiSuggestions.forWord("es", "CAFÉ"));
+    assertEquals("❤️", EmojiSuggestions.forWord("es", "Corazon"));
+    assertEquals("❤️", EmojiSuggestions.forWord("es", "corazón"));
+  }
+
+  @Test public void otherLanguagesAndUnknownWords() {
+    assertEquals("❤️", EmojiSuggestions.forWord("en", "love"));
+    assertEquals("🎂", EmojiSuggestions.forWord("en", "birthday"));
+    assertEquals("☕", EmojiSuggestions.forWord("de", "Kaffee"));
+    assertEquals("🎂", EmojiSuggestions.forWord("fr", "anniversaire"));
+    assertNull(EmojiSuggestions.forWord("es", "ordenador"));
+    assertNull(EmojiSuggestions.forWord("es", ""));
+    assertNull(EmojiSuggestions.forWord("es", "hola123"));
+    assertNull(EmojiSuggestions.forWord("es", null));
+  }
+
+  @Test public void mapsStayBounded() {
+    assertTrue(EmojiSuggestions.size("es") >= 200);
+    for (String language : new String[] {"en", "de", "fr", "it", "pt", "pl", "nl", "hu"})
+      assertTrue(language, EmojiSuggestions.size(language) >= 60);
+  }
+}
+""",
+)
+
+# View: one emoji slot, in the typing strip or beside next-word proposals.
+edit(
+    view,
+    """    /** A next-word proposal was tapped; insert it with its space. */
+    default void pickNextWord(String value) {}""",
+    """    /** A next-word proposal was tapped; insert it with its space. */
+    default void pickNextWord(String value) {}
+
+    /** The suggested emoji was tapped; it replaces the word it was offered for. */
+    default void pickEmoji(String value) {}""",
+)
+edit(
+    view,
+    """  public void showNextWords(List<String> values) {""",
+    """  // Fork change 5: the emoji offered for the word in progress or just finished.
+  private String emojiSuggestion;
+
+  public void showEmojiSuggestion(String value) {
+    emojiSuggestion = value;
+    invalidate();
+  }
+
+  public void showNextWords(List<String> values) {""",
+)
+edit(
+    view,
+    """    nextWords = new String[3];
+    nextStripLatched = false;""",
+    """    nextWords = new String[3];
+    emojiSuggestion = null;
+    nextStripLatched = false;""",
+)
+edit(
+    view,
+    """    return new String[] {
+      settings.current().quote(suggestions.typed()), middle, rest.isEmpty() ? null : rest.get(0)
+    };""",
+    """    // One slot for the emoji, keeping the typed word and its correction.
+    return new String[] {
+      settings.current().quote(suggestions.typed()),
+      middle,
+      emojiSuggestion != null ? emojiSuggestion : rest.isEmpty() ? null : rest.get(0)
+    };""",
+)
+edit(
+    view,
+    """    if (nextWordMode()) {
+      String value = stripSlots()[i];
+      if (value != null) output.pickNextWord(value);
+      return;
+    }""",
+    """    if (nextWordMode()) {
+      String value = stripSlots()[i];
+      if (value != null && value.equals(emojiSuggestion)) output.pickEmoji(value);
+      else if (value != null) output.pickNextWord(value);
+      return;
+    }""",
+)
+edit(
+    view,
+    """    if (i == 0) output.pick(suggestions.typed());""",
+    """    if (i == 2 && emojiSuggestion != null) output.pickEmoji(emojiSuggestion);
+    else if (i == 0) output.pick(suggestions.typed());""",
+)
+
+# Service: compute the emoji under the same hard gates, merge it into the
+# strip without covering the next-word proposals, and replace on tap.
+edit(
+    service,
+    '                if ("next_word".equals(k) || "learn_words".equals(k)\n'
+    '                    || "language".equals(k)) refreshStrip();',
+    '                if ("next_word".equals(k) || "learn_words".equals(k)\n'
+    '                    || "emoji_suggestions".equals(k) || "language".equals(k)) refreshStrip();',
+)
+edit_any(
+    service,
+    [
+        (
+            """    // A paste offer owns the strip; next words only fill it when it is free.
+    List<String> next = preview == null ? nextWordSuggestions() : List.of();
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    keyboard.showNextWords(next);
+    stripHandler.removeCallbacks(releaseStrip);""",
+            """    // A paste offer owns the strip; next words only fill it when it is free.
+    List<String> next = preview == null ? nextWordSuggestions() : List.of();
+    String emoji = preview == null ? emojiSuggestion() : null;
+    if (emoji != null && shown.typed().isEmpty()) next = withEmojiSlot(next, emoji);
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    keyboard.showEmojiSuggestion(emoji);
+    keyboard.showNextWords(next);
+    stripHandler.removeCallbacks(releaseStrip);""",
+        ),
+        (
+            """    // A paste offer owns the strip; next words only fill it when it is free.
+    List<String> next = preview == null ? nextWordSuggestions() : List.of();
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    keyboard.showNextWords(next);
+    applyHeight();""",
+            """    // A paste offer owns the strip; next words only fill it when it is free.
+    List<String> next = preview == null ? nextWordSuggestions() : List.of();
+    String emoji = preview == null ? emojiSuggestion() : null;
+    if (emoji != null && shown.typed().isEmpty()) next = withEmojiSlot(next, emoji);
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    keyboard.showEmojiSuggestion(emoji);
+    keyboard.showNextWords(next);
+    applyHeight();""",
+        ),
+    ],
+)
+edit(
+    service,
+    """      keyboard.showSuggestions(CompositionSession.Suggestions.NONE, null);
+      keyboard.showNextWords(List.of());""",
+    """      keyboard.showSuggestions(CompositionSession.Suggestions.NONE, null);
+      keyboard.showEmojiSuggestion(null);
+      keyboard.showNextWords(List.of());""",
+)
+edit(
+    service,
+    """  @Override
+  public void pickNextWord(String value) {""",
+    r"""  /**
+   * Fork change 5: the emoji for the word being typed, or for the word just
+   * finished before a space. Fixed maps only, so nothing is learned or
+   * stored; still never in password, private or no-learning fields (Muse
+   * included), email, URL, numeric, name/address, no-suggestions or emoji
+   * search, and never while dictating.
+   */
+  private String emojiSuggestion() {
+    EditorInfo info = getCurrentInputEditorInfo();
+    if (!inputViewActive
+        || searching
+        || sensitive
+        || info == null
+        || privateEditor(info)
+        || (dictation != null && dictation.active())
+        || !stripEnabled()
+        || !settings.enabled("emoji_suggestions", true)) return null;
+    if ((info.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+        || (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return null;
+    int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
+    if (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        || variation == InputType.TYPE_TEXT_VARIATION_URI
+        || variation == InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+        || variation == InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS) return null;
+    if (!shown.typed().isEmpty())
+      return EmojiSuggestions.forWord(settings.language(), shown.typed());
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return null;
+    CharSequence selected = ic.getSelectedText(0);
+    if (selected != null && selected.length() > 0) return null;
+    CharSequence after = ic.getTextAfterCursor(1, 0);
+    if (after != null && after.length() > 0 && Character.isLetterOrDigit(after.charAt(0)))
+      return null;
+    CharSequence before = ic.getTextBeforeCursor(64, 0);
+    if (before == null || before.length() == 0) return null;
+    String text = before.toString();
+    // Only right after the word and its space, so a comma is never eaten.
+    if (!Character.isWhitespace(text.charAt(text.length() - 1))) return null;
+    String previous = NextWords.context(text);
+    return previous == null || previous.isEmpty()
+        ? null
+        : EmojiSuggestions.forWord(settings.language(), previous);
+  }
+
+  /** At most one emoji slot beside the proposals; alone, it sits in the middle. */
+  private List<String> withEmojiSlot(List<String> next, String emoji) {
+    List<String> slots = new java.util.ArrayList<>(next);
+    if (slots.isEmpty()) return java.util.Arrays.asList(null, emoji, null);
+    if (slots.size() >= 3) slots.set(2, emoji);
+    else slots.add(emoji);
+    return slots;
+  }
+
+  @Override
+  public void pickEmoji(String value) {
+    endDictation();
+    if (searching || sensitive || value == null || value.isEmpty()) return;
+    // Re-check against the text as it stands, so a stale offer replaces nothing.
+    if (!value.equals(emojiSuggestion())) {
+      refreshStrip();
+      return;
+    }
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return;
+    if (!shown.typed().isEmpty()) {
+      // As iOS: the emoji takes the place of the word being typed, plus its space.
+      composition.pick(value);
+    } else {
+      CharSequence before = ic.getTextBeforeCursor(64, 0);
+      if (before == null) return;
+      String text = before.toString();
+      int end = text.length();
+      while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) end--;
+      int start = end;
+      while (start > 0
+          && (Character.isLetter(text.charAt(start - 1)) || text.charAt(start - 1) == '-'))
+        start--;
+      if (start == end || !ic.deleteSurroundingText(text.length() - start, 0)) return;
+      composition.finish();
+      ic.commitText(value + " ", 1);
+    }
+    updateShift();
+    refreshStrip();
+  }
+
+  @Override
+  public void pickNextWord(String value) {""",
+    marker="private String emojiSuggestion()",
+)
+
+# Setting between next-word and learning, on by default.
+edit(
+    settings,
+    """    toggle(getString(R.string.next_word), "next_word", true);
+    note(
+        getString(R.string.next_word_note));
+    toggle(getString(R.string.learn_words), "learn_words", true);""",
+    """    toggle(getString(R.string.next_word), "next_word", true);
+    note(
+        getString(R.string.next_word_note));
+    toggle(getString(R.string.emoji_suggestions), "emoji_suggestions", true);
+    note(
+        getString(R.string.emoji_suggestions_note));
+    toggle(getString(R.string.learn_words), "learn_words", true);""",
+)
+
+EMOJI_LOCALES = {
+    "values": {
+        "emoji_suggestions": "Suggested emoji",
+        "emoji_suggestions_note": "When a word has a clear emoji, like happy, love or birthday, one strip slot offers it and tapping it replaces the word, as on iOS. Fixed lists per language: nothing is learned or stored, and never in passwords, private fields, email or web addresses.",
+    },
+    "values-es": {
+        "emoji_suggestions": "Emojis sugeridos",
+        "emoji_suggestions_note": "Cuando una palabra tiene un emoji claro, como feliz, amor o cumpleaños, un hueco de la franja lo ofrece y al tocarlo sustituye la palabra, como en iOS. Listas fijas por idioma: no se aprende ni se guarda nada, y nunca en contraseñas, campos privados, correo ni direcciones web.",
+    },
+    "values-hu": {
+        "emoji_suggestions": "Javasolt emojik",
+        "emoji_suggestions_note": "Ha egy szónak egyértelmű emojija van, például boldog, szerelem vagy születésnap, a sáv egyik helye felajánlja, és koppintva lecseréli a szót, mint iOS-en. Rögzített listák nyelvenként: semmit nem tanul és nem tárol, és soha nem jelenik meg jelszavakban, privát mezőkben, e-mailben vagy webcímekben.",
+    },
+    "values-de": {
+        "emoji_suggestions": "Emoji-Vorschläge",
+        "emoji_suggestions_note": "Hat ein Wort ein klares Emoji, wie glücklich, Liebe oder Geburtstag, bietet ein Platz in der Leiste es an und ein Tipp ersetzt das Wort, wie auf iOS. Feste Listen je Sprache: Nichts wird gelernt oder gespeichert, und nie in Passwörtern, privaten Feldern, E-Mail- oder Webadressen.",
+    },
+    "values-fr": {
+        "emoji_suggestions": "Emojis suggérés",
+        "emoji_suggestions_note": "Quand un mot a un emoji évident, comme heureux, amour ou anniversaire, un emplacement de la barre le propose et le toucher remplace le mot, comme sur iOS. Listes fixes par langue : rien n’est appris ni stocké, et jamais dans les mots de passe, les champs privés, les e-mails ou les adresses web.",
+    },
+    "values-it": {
+        "emoji_suggestions": "Emoji suggerite",
+        "emoji_suggestions_note": "Quando una parola ha un’emoji chiara, come felice, amore o compleanno, uno spazio della barra la offre e toccarla sostituisce la parola, come su iOS. Liste fisse per lingua: nulla viene imparato o salvato, e mai in password, campi privati, e-mail o indirizzi web.",
+    },
+    "values-pt-rBR": {
+        "emoji_suggestions": "Emojis sugeridos",
+        "emoji_suggestions_note": "Quando uma palavra tem um emoji claro, como feliz, amor ou aniversário, um espaço da barra oferece-o e tocar nele substitui a palavra, como no iOS. Listas fixas por idioma: nada é aprendido nem guardado, e nunca em senhas, campos privados, e-mail ou endereços web.",
+    },
+    "values-pl": {
+        "emoji_suggestions": "Sugerowane emoji",
+        "emoji_suggestions_note": "Gdy słowo ma oczywiste emoji, jak szczęśliwy, miłość czy urodziny, jedno miejsce na pasku je proponuje, a dotknięcie zastępuje słowo, jak w iOS. Stałe listy dla każdego języka: nic nie jest uczone ani zapisywane, i nigdy w hasłach, polach prywatnych, e-mailach ani adresach internetowych.",
+    },
+    "values-nl": {
+        "emoji_suggestions": "Voorgestelde emoji",
+        "emoji_suggestions_note": "Als een woord een duidelijke emoji heeft, zoals gelukkig, liefde of verjaardag, biedt één plek in de balk die aan en vervangt een tik het woord, zoals op iOS. Vaste lijsten per taal: er wordt niets geleerd of opgeslagen, en nooit in wachtwoorden, privé-velden, e-mail- of webadressen.",
+    },
+}
+
+for folder, values in EMOJI_LOCALES.items():
+    path = MAIN / "res" / folder / "strings.xml"
+    text = path.read_text(encoding="utf-8")
+    additions = "".join(
+        f'    <string name="{key}">"{values[key]}"</string>\n'
+        for key in ("emoji_suggestions", "emoji_suggestions_note")
+        if f'name="{key}"' not in text
+    )
+    if additions:
+        if "</resources>" not in text:
+            raise SystemExit(f"PATCH ANCHOR MISSING in {folder}/strings.xml: </resources>")
+        path.write_text(text.replace("</resources>", additions + "</resources>", 1), encoding="utf-8")
+        changed.append(str(path.relative_to(ROOT)))
+
+edit(
+    privacy,
+    "or URL fields; nothing is sent or synced, and it can be deleted in settings |",
+    "or URL fields; nothing is sent or synced, and it can be deleted in settings |\n"
+    "| Suggested emoji (fork change) | Fixed word-to-emoji lists per language, locally; "
+    "nothing is learned or stored, and never in password, private or no-learning, "
+    "email or URL fields |",
+)
+
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
