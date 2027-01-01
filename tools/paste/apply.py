@@ -1474,6 +1474,50 @@ final class NextWords {
 
   private NextWords() {}
 
+  /**
+   * Previous word for proposals from the text before the cursor: "" when a
+   * sentence is starting, the last finished word after a space or comma, or
+   * null mid-word and after a number, where completions own the strip. The
+   * trailing space matters: "Hola " is finished, "Hola" is still being typed.
+   */
+  static String context(String before) {
+    if (before == null || before.isEmpty()) return "";
+    int end = before.length();
+    boolean separated = false;
+    while (end > 0) {
+      char c = before.charAt(end - 1);
+      if (c == '\\n') return "";
+      if (c != ' ' && c != '\\t') break;
+      separated = true;
+      end--;
+    }
+    if (end == 0) return "";
+    char last = before.charAt(end - 1);
+    if (Character.isDigit(last)) return null;
+    if (Character.isLetter(last))
+      return separated ? previousWord(before.substring(0, end)) : null;
+    if (last == '.' || last == '!' || last == '?' || last == '…'
+        || last == '¿' || last == '¡' || last == '"' || last == '«' || last == '(')
+      return "";
+    return previousWord(before.substring(0, end));
+  }
+
+  /** Last word in {@code before}, keeping inner apostrophes and hyphens. */
+  private static String previousWord(String before) {
+    int end = before.length();
+    while (end > 0 && !Character.isLetter(before.codePointBefore(end)))
+      end = before.offsetByCodePoints(end, -1);
+    int start = end;
+    while (start > 0) {
+      int cp = before.codePointBefore(start);
+      if (!Character.isLetter(cp) && cp != 0x27 && cp != '’' && cp != '-') break;
+      start = before.offsetByCodePoints(start, -1);
+    }
+    while (start < end && !Character.isLetter(before.codePointAt(start)))
+      start = before.offsetByCodePoints(start, 1);
+    return before.substring(start, end);
+  }
+
   /** Three proposals; {@code previous} empty means a sentence is starting. */
   static List<String> suggest(String language, String previous, boolean capitalize) {
     Map<String, List<String>> words = data().getOrDefault(language, data().get("en"));
@@ -1548,6 +1592,23 @@ public final class NextWordsTest {
     assertEquals(List.of("qué", "buenas", "perdona"), NextWords.suggest("es", "Hola", false));
     assertEquals("tal", NextWords.suggest("es", "qué", false).get(0));
     assertEquals("favor", NextWords.suggest("es", "por", false).get(0));
+  }
+
+  @Test
+  public void spaceAfterAWordOffersTheNextOnes() {
+    // Regression: trimming the space first made "Hola " look mid-word, so the
+    // strip emptied exactly when the proposals should chain.
+    assertEquals("Hola", NextWords.context("Hola "));
+    assertEquals("Hola", NextWords.context("Hola  "));
+    assertEquals("Hola", NextWords.context("Hola, "));
+    assertEquals(
+        List.of("qué", "buenas", "perdona"),
+        NextWords.suggest("es", NextWords.context("Hola "), false));
+    assertNull(NextWords.context("Hola"));
+    assertNull(NextWords.context("en 2027 "));
+    assertEquals("", NextWords.context(""));
+    assertEquals("", NextWords.context("Hola. "));
+    assertEquals("", NextWords.context("Hola.\\n"));
   }
 
   @Test
@@ -1787,36 +1848,12 @@ edit(
     CharSequence beforeText = ic.getTextBeforeCursor(128, 0);
     if (beforeText == null)
       return NextWords.suggest(settings.language(), "", capitalsAtCursor());
-    String before = beforeText.toString();
-    int end = before.length();
-    while (end > 0 && (before.charAt(end - 1) == ' ' || before.charAt(end - 1) == '\\t')) end--;
-    if (end == 0)
-      return NextWords.suggest(settings.language(), "", capitalsAtCursor());
-    char last = before.charAt(end - 1);
-    // Mid-word or after a number the strip belongs to completions, not next words.
-    if (Character.isLetterOrDigit(last)) return List.of();
-    boolean sentenceStart =
-        last == '.' || last == '!' || last == '?' || last == '…' || last == '\\n'
-            || last == '¿' || last == '¡' || last == '"' || last == '«' || last == '(';
-    String previous = sentenceStart ? "" : previousWord(before.substring(0, end));
+    // Null context is mid-word or after a number: completions own the strip.
+    // A trailing space finishes the word, so "Hola " proposes what follows.
+    String previous = NextWords.context(beforeText.toString());
+    if (previous == null) return List.of();
     return NextWords.suggest(
-        settings.language(), previous, sentenceStart && capitalsAtCursor());
-  }
-
-  /** Last word before the cursor, keeping inner apostrophes and hyphens. */
-  private static String previousWord(String before) {
-    int end = before.length();
-    while (end > 0 && !Character.isLetter(before.codePointBefore(end)))
-      end = before.offsetByCodePoints(end, -1);
-    int start = end;
-    while (start > 0) {
-      int cp = before.codePointBefore(start);
-      if (!Character.isLetter(cp) && cp != '\\'' && cp != '’' && cp != '-') break;
-      start = before.offsetByCodePoints(start, -1);
-    }
-    while (start < end && !Character.isLetter(before.codePointAt(start)))
-      start = before.offsetByCodePoints(start, 1);
-    return before.substring(start, end);
+        settings.language(), previous, previous.isEmpty() && capitalsAtCursor());
   }
 
   @Override
@@ -2322,17 +2359,17 @@ edit(
     service,
     '      return NextWords.suggest(settings.language(), "", capitalsAtCursor());',
     '      return nextWords("", capitalsAtCursor());',
-    count=2,
 )
 edit(
     service,
     """    return NextWords.suggest(
-        settings.language(), previous, sentenceStart && capitalsAtCursor());""",
-    """    return nextWords(previous, sentenceStart && capitalsAtCursor());""",
+        settings.language(), previous, previous.isEmpty() && capitalsAtCursor());""",
+    """    return nextWords(previous, previous.isEmpty() && capitalsAtCursor());""",
 )
 edit(
     service,
-    "  /** Last word before the cursor, keeping inner apostrophes and hyphens. */",
+    """  @Override
+  public void pickNextWord(String value) {""",
     """  /** Fixed proposals, with this phone's learned pairs first when allowed here. */
   private List<String> nextWords(String previous, boolean capitalize) {
     List<String> fixed = NextWords.suggest(settings.language(), previous, capitalize);
@@ -2402,7 +2439,8 @@ edit(
     if (learnedWords().learn(settings.language(), pair[0], pair[1])) saveLearned();
   }
 
-  /** Last word before the cursor, keeping inner apostrophes and hyphens. */""",
+  @Override
+  public void pickNextWord(String value) {""",
 )
 
 # Learning hooks: word boundaries while typing, strip picks, next-word picks,
