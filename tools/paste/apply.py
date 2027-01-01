@@ -3,9 +3,10 @@
 4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions),
 6 (automatic dictation punctuation), 7 (hide after search), 8 (better
 predictions: two-word context, recency, taps and personal words), 9 (a
-magnifying glass instead of the Search label) and 10 (a right arrow instead
-of the Go label, plus a dot key beside the space bar in web fields) on a
-fresh upstream checkout.
+magnifying glass instead of the Search label), 10 (a right arrow instead
+of the Go label, plus a dot key beside the space bar in web fields) and 11
+(iOS-style settings list, text replacement, one-handed keyboard and math
+results) on a fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
 this script fails and the workflow publishes nothing. Running it twice changes
@@ -4327,6 +4328,7 @@ edit(
     service,
     '      return nextWords("", capitalsAtCursor());',
     '      return nextWords(new String[] {"", ""}, "", capitalsAtCursor());',
+    marker='nextWords(new String[] {"", ""}',
 )
 edit(
     service,
@@ -4932,6 +4934,739 @@ edit(
     marker="goDrawsTheRightArrow",
 )
 
+
+
+# ---------------------------------------------------------------- change 11: iOS settings
+# Jonás asked for the settings screen from his iPhone photo, in look and in
+# list order: grouped cards, green switches, Keyboards / Text Replacement /
+# One-Handed Keyboard, character preview, vibration, sound, then the current
+# language section (auto-capitalisation, autocorrection, predictive text,
+# inline predictive text, math results). His extra fork settings stay below
+# in their own groups, and every existing preference key keeps its value.
+# Text replacement starts empty: he adds and deletes his own, stored only in
+# this phone's private preferences, with no preset and no cloud. One-handed
+# narrows the board to the chosen side; math results offer a simple trailing
+# calculation in the strip and store nothing.
+
+copy_new(HERE / "files/IosKeyboardFeatures.java", JAVA / "IosKeyboardFeatures.java")
+copy_new(
+    HERE / "files/IosKeyboardFeaturesTest.java",
+    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/IosKeyboardFeaturesTest.java",
+)
+
+# Palette: iOS grouped settings in light and dark, green switches.
+for old, new in [
+    ("    INK = dark ? 0xffeceef2 : 0xff191b20;", "    INK = dark ? 0xffffffff : 0xff000000;"),
+    ("    SECONDARY = dark ? 0xff9a9ea8 : 0xff62656e;", "    SECONDARY = dark ? 0xff8e8e93 : 0xff8e8e93;"),
+    ("    GROUND = dark ? 0xff111214 : 0xfff3f4f6;", "    GROUND = dark ? 0xff000000 : 0xfff2f2f7;"),
+    ("    RULE = dark ? 0xff2a2c31 : 0xffe9eaed;", "    RULE = dark ? 0xff38383a : 0xffc6c6c8;"),
+    ("    CARD = dark ? 0xff1c1d21 : Color.WHITE;", "    CARD = dark ? 0xff1c1c1e : Color.WHITE;"),
+    ("    RAISED = dark ? 0xff25272c : 0xffe7e9ed;", "    RAISED = dark ? 0xff2c2c2e : 0xffe9e9ea;"),
+    ("    TRACK = dark ? 0xff3d7bf0 : 0xff191b20;", "    TRACK = 0xff34c759;"),
+]:
+    edit(settings, old, new)
+
+# Toolbar: circular back button and a centred title, as in the photo.
+edit(
+    settings,
+    """    LinearLayout toolbar = new LinearLayout(this);
+    toolbar.setGravity(Gravity.CENTER_VERTICAL);
+    toolbar.setPadding(dp(20), 0, dp(20), 0);
+    shell.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(56)));
+    if (!screen.equals("home")) {
+      Icon back = new Icon("back");
+      back.setContentDescription(getString(R.string.back_settings));
+      back.setBackground(press(GROUND, 8));
+      toolbar.addView(back, new LinearLayout.LayoutParams(dp(44), dp(48)));
+      back.setOnClickListener(v -> navigateBack());
+    }
+    TextView brand = text(screen.equals("home") ? "iOS Keyboard for Android" : getString(R.string.settings), 16, INK, true);
+    toolbar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+    if (screen.equals("home")) {
+      TextView version = text("0.8", 13, SECONDARY, false);
+      toolbar.addView(version);
+    }""",
+    """    LinearLayout toolbar = new LinearLayout(this);
+    toolbar.setGravity(Gravity.CENTER_VERTICAL);
+    toolbar.setPadding(dp(16), 0, dp(16), 0);
+    shell.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(56)));
+    // Fork change 11: the circular back button and centred title from iOS.
+    Icon back = new Icon("back");
+    back.setContentDescription(getString(R.string.back_settings));
+    back.setBackground(press(CARD, 22));
+    toolbar.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    back.setOnClickListener(v -> navigateBack());
+    TextView brand =
+        text(
+            screen.equals("home")
+                ? getString(R.string.keyboards_title)
+                : getString(R.string.settings),
+            17,
+            INK,
+            true);
+    brand.setGravity(Gravity.CENTER);
+    toolbar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+    toolbar.addView(new View(this), new LinearLayout.LayoutParams(dp(44), dp(44)));""",
+    marker="Fork change 11: the circular back button",
+)
+edit(
+    settings,
+    "    content.setPadding(dp(20), dp(12), dp(20), dp(32));",
+    "    content.setPadding(dp(16), dp(8), dp(16), dp(32));",
+)
+edit(
+    settings,
+    """      case "language":
+        language();
+        break;""",
+    """      case "language":
+        language();
+        break;
+      case "substitutions":
+        substitutions();
+        break;""",
+    marker='case "substitutions":',
+)
+
+# Grouped cards, iOS row metrics and the green switch track.
+edit(
+    settings,
+    """  private void section(String title) {
+    addText(content, title, 14, SECONDARY, true, 24, 12);
+    group = column();
+    group.setBackground(shape(CARD, 12));
+    group.setPadding(dp(16), 0, dp(16), 0);
+    content.addView(group);
+  }""",
+    """  private void section(String title) {
+    addText(content, title, 15, SECONDARY, false, 28, 8);
+    card(0);
+  }
+
+  /** One grouped card; standalone cards carry their own top gap. */
+  private void card(int top) {
+    group = column();
+    group.setBackground(shape(CARD, 12));
+    group.setPadding(dp(16), 0, dp(16), 0);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+    lp.setMargins(0, dp(top), 0, 0);
+    content.addView(group, lp);
+  }""",
+    marker="private void card(int top)",
+)
+edit(
+    settings,
+    """    row.setPadding(0, dp(16), 0, dp(16));
+    row.setMinimumHeight(dp(64));""",
+    """    row.setPadding(0, dp(12), 0, dp(12));
+    row.setMinimumHeight(dp(52));""",
+)
+edit(
+    settings,
+    "    addText(labels, title, 16, destructive ? 0xffb4232b : INK, false, 0, 0);",
+    "    addText(labels, title, 17, destructive ? 0xffff453a : INK, false, 0, 0);",
+)
+edit(
+    settings,
+    "      TextView detail = text(value, 14, SECONDARY, false);",
+    "      TextView detail = text(value, 17, SECONDARY, false);",
+)
+edit(
+    settings,
+    """    row.setMinimumHeight(dp(64));
+    TextView label = text(title, 15, INK, false);
+    label.setPadding(0, dp(16), dp(12), dp(16));""",
+    """    row.setMinimumHeight(dp(52));
+    TextView label = text(title, 17, INK, false);
+    label.setPadding(0, dp(12), dp(12), dp(12));""",
+)
+edit(
+    settings,
+    "            new int[] {TRACK, dark ? 0xff45474d : 0xffc9cbd1}));",
+    "            new int[] {TRACK, dark ? 0xff39393d : 0xffe9e9ea}));",
+)
+
+edit(
+    settings,
+    "      pen.setColor(SECONDARY);",
+    "      pen.setColor(type.equals(\"back\") ? INK : SECONDARY);",
+    marker='type.equals("back") ? INK',
+)
+
+# Home becomes the iOS list, with the fork extras grouped below it. The
+# substitutions screen is added beside it; no existing key is renamed.
+settings_text = settings.read_text(encoding="utf-8")
+if "Fork change 11: the iOS settings list" not in settings_text:
+    home_pattern = re.compile(
+        r"  private void home\(\) \{.*?\n  \}\n\n  private void language\(\) \{", re.S
+    )
+    if not home_pattern.search(settings_text):
+        raise SystemExit("PATCH ANCHOR MISSING in SettingsActivity.java: home()")
+    home_replacement = '''  private void home() {
+    // Fork change 11: the iOS settings list, in the photo's order. Every row
+    // drives a real setting; the fork extras follow in their own groups.
+    card(4);
+    row(
+        getString(R.string.keyboards_title),
+        String.valueOf(settings.languages().size()),
+        "",
+        () -> open("language"),
+        false);
+    card(24);
+    row(getString(R.string.text_substitution), "", "", () -> open("substitutions"), false);
+    choice(
+        getString(R.string.one_hand),
+        "one_hand",
+        new String[] {
+          getString(R.string.off),
+          getString(R.string.one_hand_left),
+          getString(R.string.one_hand_right)
+        },
+        new String[] {"off", "left", "right"},
+        "off",
+        false);
+    card(24);
+    toggle(getString(R.string.preview_characters), "key_preview", true);
+    toggle(getString(R.string.vibration), "haptic", true);
+    toggle(getString(R.string.sound_label), "sound", false);
+    section(settings.current().name());
+    toggle(getString(R.string.auto_caps), "auto_caps", true);
+    toggle(getString(R.string.autocorrection), "autocorrect", true);
+    toggle(getString(R.string.predictive_text), "suggestions", true);
+    toggle(getString(R.string.inline_predictive), "next_word", true);
+    toggle(getString(R.string.math_results), "math_results", true);
+    section(getString(R.string.more_settings));
+    toggle(getString(R.string.offer_clipboard), "clipboard_suggest", false);
+    toggle(
+        getString(R.string.offer_screenshots),
+        "paste_screenshots",
+        false,
+        () -> requestPermissions(photosPermissions(), 32));
+    toggle(getString(R.string.delete_slider), "delete_slider", true);
+    toggle(getString(R.string.emoji_suggestions), "emoji_suggestions", true);
+    toggle(getString(R.string.learn_words), "learn_words", true);
+    row(
+        getString(R.string.learn_words_clear),
+        "",
+        "",
+        () ->
+            confirm(
+                getString(R.string.learn_words_clear),
+                getString(R.string.learn_words_clear_message),
+                () -> {
+                  getSharedPreferences("learned_words_v1", MODE_PRIVATE)
+                      .edit()
+                      .remove("pairs")
+                      .putLong("version", System.currentTimeMillis())
+                      .apply();
+                  Toast.makeText(this, getString(R.string.learn_words_cleared), Toast.LENGTH_SHORT)
+                      .show();
+                }),
+        false);
+    row(
+        getString(R.string.correction),
+        getString(R.string.offline),
+        "",
+        () -> open("correction"),
+        false);
+    row(getString(R.string.typing_comfort), "", "", () -> open("typing"), false);
+    row(
+        getString(R.string.dictation),
+        !settings.enabled("dictation", true)
+            ? getString(R.string.off)
+            : microphone() ? "Google" : getString(R.string.permission_needed),
+        "",
+        () -> open("dictation"),
+        false);
+    row("Emoji", "", "", () -> open("emoji"), false);
+    row(getString(R.string.appearance_feedback), "", "", () -> open("appearance"), false);
+    row(
+        getString(R.string.timings),
+        settings.number("long_press", 360) + " ms",
+        "",
+        () -> open("timing"),
+        false);
+    section(getString(R.string.usage));
+    row(
+        getString(R.string.enable_keyboard),
+        selected() ? getString(R.string.active) : getString(R.string.setup),
+        "",
+        () -> open("setup"),
+        false);
+    row(
+        getString(R.string.try_keyboard),
+        settings.current().name() + " · " + settings.layout(),
+        "",
+        () -> startActivity(new Intent(this, TypingActivity.class)),
+        false);
+    section(getString(R.string.application));
+    row(
+        getString(R.string.privacy_title),
+        "",
+        "",
+        () -> startActivity(new Intent(this, PrivacyActivity.class)),
+        false);
+    row(getString(R.string.development), "", "", () -> open("pending"), false);
+    row(getString(R.string.maintenance), "", "", () -> open("maintenance"), false);
+    note(getString(R.string.autosaved));
+  }
+
+  /** Fork change 11: the user's own text replacements, empty by default. */
+  private void substitutions() {
+    heading(getString(R.string.text_substitution), "");
+    card(4);
+    java.util.List<IosKeyboardFeatures.Substitution> items =
+        IosKeyboardFeatures.parseSubstitutions(settings.text("text_substitutions", ""));
+    if (items.isEmpty())
+      row(getString(R.string.substitution_empty), "", "", null, false);
+    for (int i = 0; i < items.size(); i++) {
+      final int index = i;
+      row(
+          items.get(i).shortcut(),
+          items.get(i).phrase(),
+          "",
+          () -> editSubstitution(index),
+          false);
+    }
+    row(getString(R.string.substitution_add), "", "", () -> editSubstitution(-1), false);
+    note(getString(R.string.substitution_note));
+  }
+
+  private void editSubstitution(int index) {
+    java.util.List<IosKeyboardFeatures.Substitution> items =
+        IosKeyboardFeatures.parseSubstitutions(settings.text("text_substitutions", ""));
+    IosKeyboardFeatures.Substitution current =
+        index >= 0 && index < items.size() ? items.get(index) : null;
+    LinearLayout form = column();
+    form.setPadding(dp(20), dp(8), dp(20), 0);
+    EditText shortcut = new EditText(this);
+    shortcut.setHint(getString(R.string.substitution_shortcut));
+    shortcut.setSingleLine();
+    shortcut.setText(current == null ? "" : current.shortcut());
+    form.addView(shortcut);
+    EditText phrase = new EditText(this);
+    phrase.setHint(getString(R.string.substitution_phrase));
+    phrase.setMaxLines(3);
+    phrase.setText(current == null ? "" : current.phrase());
+    form.addView(phrase);
+    AlertDialog.Builder builder =
+        new AlertDialog.Builder(this)
+            .setTitle(getString(R.string.text_substitution))
+            .setView(form)
+            .setNegativeButton(getString(R.string.cancel), null)
+            .setPositiveButton(getString(R.string.save), null);
+    if (current != null)
+      builder.setNeutralButton(
+          getString(R.string.delete),
+          (dialog, which) -> {
+            items.remove(index);
+            saveSubstitutions(items);
+          });
+    AlertDialog dialog = builder.create();
+    dialog.setOnShowListener(
+        shown ->
+            dialog
+                .getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(
+                    v -> {
+                      String key = shortcut.getText().toString().trim();
+                      String value = phrase.getText().toString().trim();
+                      if (!IosKeyboardFeatures.validShortcut(key)
+                          || !IosKeyboardFeatures.validPhrase(value)) {
+                        Toast.makeText(
+                                this, getString(R.string.substitution_invalid), Toast.LENGTH_LONG)
+                            .show();
+                        return;
+                      }
+                      items.removeIf(item -> item.shortcut().equalsIgnoreCase(key));
+                      items.add(
+                          Math.min(Math.max(index, 0), items.size()),
+                          new IosKeyboardFeatures.Substitution(key, value));
+                      saveSubstitutions(items);
+                      dialog.dismiss();
+                    }));
+    dialog.show();
+  }
+
+  private void saveSubstitutions(java.util.List<IosKeyboardFeatures.Substitution> items) {
+    settings
+        .prefs
+        .edit()
+        .putString("text_substitutions", IosKeyboardFeatures.encodeSubstitutions(items))
+        .apply();
+    build();
+  }
+
+  private void language() {'''
+    settings.write_text(
+        home_pattern.sub(lambda match: home_replacement, settings_text, count=1),
+        encoding="utf-8",
+    )
+    changed.append(str(settings.relative_to(ROOT)))
+
+# Text replacement in the service: a finished shortcut expands at the word
+# boundary (space, punctuation or Enter). Passwords and emoji search never
+# expand; nothing is learned from the phrase and no preset exists.
+edit(
+    service,
+    """    if (value.equals(" ") && doubleSpacePeriod()) return;
+    composition.type(value, x, y);""",
+    """    if (substitutionBoundary(value)) return;
+    if (value.equals(" ") && doubleSpacePeriod()) return;
+    composition.type(value, x, y);""",
+    marker="substitutionBoundary(value)",
+)
+edit(
+    service,
+    """    composition.finish();
+    learnFromCursor();
+    InputConnection ic = getCurrentInputConnection();
+    EditorInfo info = getCurrentInputEditorInfo();""",
+    """    substitutionBoundary("");
+    composition.finish();
+    learnFromCursor();
+    InputConnection ic = getCurrentInputConnection();
+    EditorInfo info = getCurrentInputEditorInfo();""",
+    marker='substitutionBoundary("");',
+)
+edit(
+    service,
+    '  /** iOS shortcut: a quick second space after a word becomes ". ". */',
+    """  /**
+   * Fork change 11: expands a user text replacement when its shortcut is
+   * finished by a boundary. Stored only on this phone, empty by default.
+   */
+  private boolean substitutionBoundary(String boundary) {
+    if (sensitive || searching) return false;
+    if (boundary.length() > 1
+        || (boundary.length() == 1
+            && Character.isLetterOrDigit(boundary.charAt(0)))) return false;
+    String encoded = settings.text("text_substitutions", "");
+    if (encoded.isEmpty()) return false;
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return false;
+    CharSequence before = ic.getTextBeforeCursor(64, 0);
+    if (before == null) return false;
+    String text = before.toString();
+    int start = text.length();
+    while (start > 0) {
+      char c = text.charAt(start - 1);
+      if (!Character.isLetterOrDigit(c) && c != '@' && c != '.' && c != '_' && c != '-') break;
+      start--;
+    }
+    if (start == text.length()) return false;
+    String typed = text.substring(start);
+    String expansion = IosKeyboardFeatures.expansion(encoded, typed);
+    if (expansion == null) return false;
+    composition.finish();
+    if (!ic.deleteSurroundingText(typed.length(), 0)) return false;
+    ic.commitText(expansion + boundary, 1);
+    updateShift();
+    refreshStrip();
+    return true;
+  }
+
+  /** iOS shortcut: a quick second space after a word becomes ". ". */""",
+    marker="Fork change 11: expands a user text replacement",
+)
+
+# Math results: a simple trailing calculation offers its result in the strip,
+# independently of next-word proposals. Nothing is stored.
+edit(
+    service,
+    """        || !stripEnabled()
+        || !settings.enabled("next_word", true)
+        || !shown.typed().isEmpty()) return List.of();""",
+    """        || !stripEnabled()
+        || !shown.typed().isEmpty()) return List.of();""",
+)
+edit(
+    service,
+    """    CharSequence beforeText = ic.getTextBeforeCursor(128, 0);
+    if (beforeText == null)
+      return nextWords(new String[] {"", ""}, "", capitalsAtCursor());""",
+    """    CharSequence beforeText = ic.getTextBeforeCursor(128, 0);
+    if (beforeText == null)
+      return settings.enabled("next_word", true)
+          ? nextWords(new String[] {"", ""}, "", capitalsAtCursor())
+          : List.of();
+    // Fork change 11: a trailing calculation offers its result, as on iOS.
+    if (settings.enabled("math_results", true)) {
+      String math =
+          IosKeyboardFeatures.mathSuggestion(
+              beforeText.toString(), !settings.language().equals("en"));
+      if (math != null) return java.util.Arrays.asList(null, math, null);
+    }
+    if (!settings.enabled("next_word", true)) return List.of();""",
+    marker="Fork change 11: a trailing calculation",
+)
+
+# One-handed keyboard: the board narrows to the chosen side, touch included.
+edit(
+    view,
+    """    c.save();
+    c.scale(scale, scale);
+    if (!imeMode) drawHost(c);
+    c.translate(0, shiftY + H * (1 - boardHeight));
+    c.scale(1, boardHeight);""",
+    """    c.save();
+    c.scale(scale, scale);
+    if (!imeMode) drawHost(c);
+    // Fork change 11: one-handed mode narrows the board to one side.
+    String oneHand = imeMode ? settings.text("one_hand", "off") : "off";
+    c.translate(
+        IosKeyboardFeatures.oneHandOffset(oneHand, W), shiftY + H * (1 - boardHeight));
+    c.scale(IosKeyboardFeatures.oneHandScale(oneHand), boardHeight);""",
+    marker="Fork change 11: one-handed mode",
+)
+edit(
+    view,
+    """    float x = e.getX(index) / scale,
+        screenY = e.getY(index) / scale,""",
+    """    String oneHand = imeMode ? settings.text("one_hand", "off") : "off";
+    float x =
+            (e.getX(index) / scale - IosKeyboardFeatures.oneHandOffset(oneHand, W))
+                / IosKeyboardFeatures.oneHandScale(oneHand),
+        screenY = e.getY(index) / scale,""",
+    marker="oneHandOffset(oneHand, W))",
+)
+
+# Dark board background a shade darker, like the iPhone photo (about
+# RGB 32,31,29 against the current 41,41,41), and the dark keys match the
+# photo too (about RGB 68,67,63 against the current 76,76,76) through a
+# warm translucent white over the darker board. The light board and keys
+# are untouched; labels, icons and the blue key keep their contrast.
+edit(
+    view,
+    "      else if (color == BOARD) color = blurred ? 0xcf333333 : 0xfc2c2c2c;",
+    "      else if (color == BOARD) color = blurred ? 0xcf201f1d : 0xfc201f1d;",
+    marker="0xcf201f1d",
+)
+edit(
+    view,
+    "              ? (down ? 0x55ffffff : 0x2affffff)",
+    "              ? (down ? 0x4efffaeb : 0x29fffaeb)",
+    marker="0x29fffaeb",
+)
+edit(
+    view,
+    "    fill(isDark() ? 0xff2c2c2c : 0xffeeeeef);",
+    "    fill(isDark() ? 0xff201f1d : 0xffeeeeef);",
+    marker="0xff201f1d",
+)
+emoji_view = JAVA / "EmbeddedEmojiView.java"
+edit(
+    emoji_view,
+    "        dark ? 0xcf333333 : 0xdde3e3e5, dark, false);",
+    "        dark ? 0xcf201f1d : 0xdde3e3e5, dark, false);",
+    marker="0xcf201f1d",
+)
+edit(
+    service,
+    "      var background = rounded(dark ? 0xcf333333 : 0xa6e3e3e5, 0);",
+    "      var background = rounded(dark ? 0xcf201f1d : 0xa6e3e3e5, 0);",
+    marker="rounded(dark ? 0xcf201f1d",
+)
+
+# Privacy wording: replacements are user data kept on this phone only.
+privacy = ROOT / "PRIVACY.md"
+edit(
+    privacy,
+    "Preferences store settings and recent emoji. Learned word counts, when ",
+    "Preferences store settings and recent emoji. Text replacements the user "
+    "adds are kept in the same private preferences on this phone only, with "
+    "none included by default and nothing synced. Learned word counts, when ",
+    marker="Text replacements the user",
+)
+
+# Strings for the iOS settings list, in all 9 interface languages.
+LOCALES11 = {
+    "values": {
+        "keyboards_title": "Keyboards",
+        "text_substitution": "Text Replacement",
+        "one_hand": "One-Handed Keyboard",
+        "one_hand_left": "Left",
+        "one_hand_right": "Right",
+        "preview_characters": "Character Preview",
+        "sound_label": "Sound",
+        "predictive_text": "Predictive",
+        "inline_predictive": "Inline Predictive Text",
+        "math_results": "Show Math Results",
+        "more_settings": "More Settings",
+        "substitution_add": "Add Replacement",
+        "substitution_shortcut": "Shortcut",
+        "substitution_phrase": "Phrase",
+        "substitution_note": "Stored only on this phone, with none included by default. Type the shortcut and a space to expand it.",
+        "substitution_empty": "No replacements yet",
+        "substitution_invalid": "Enter a one-word shortcut and a phrase",
+    },
+    "values-es": {
+        "keyboards_title": "Teclados",
+        "text_substitution": "Sustitución de texto",
+        "one_hand": "Teclado para una mano",
+        "one_hand_left": "Izquierda",
+        "one_hand_right": "Derecha",
+        "preview_characters": "Previsualizar caracteres",
+        "sound_label": "Sonido",
+        "predictive_text": "Texto predictivo",
+        "inline_predictive": "Texto predictivo integrado",
+        "math_results": "Mostrar resultados matemáticos",
+        "more_settings": "Más ajustes",
+        "substitution_add": "Añadir sustitución",
+        "substitution_shortcut": "Atajo",
+        "substitution_phrase": "Frase",
+        "substitution_note": "Se guardan solo en este móvil, sin ninguna de fábrica. Escribe el atajo y un espacio para expandirlo.",
+        "substitution_empty": "Sin sustituciones todavía",
+        "substitution_invalid": "Escribe un atajo de una palabra y una frase",
+    },
+    "values-hu": {
+        "keyboards_title": "Billentyűzetek",
+        "text_substitution": "Szövegcsere",
+        "one_hand": "Egykezes billentyűzet",
+        "one_hand_left": "Bal",
+        "one_hand_right": "Jobb",
+        "preview_characters": "Karakter-előnézet",
+        "sound_label": "Hang",
+        "predictive_text": "Prediktív szöveg",
+        "inline_predictive": "Beágyazott prediktív szöveg",
+        "math_results": "Matematikai eredmények megjelenítése",
+        "more_settings": "További beállítások",
+        "substitution_add": "Csere hozzáadása",
+        "substitution_shortcut": "Rövidítés",
+        "substitution_phrase": "Kifejezés",
+        "substitution_note": "Csak ezen a telefonon tárolódik, alapból egy sincs. Írd be a rövidítést és egy szóközt a kibontáshoz.",
+        "substitution_empty": "Még nincs csere",
+        "substitution_invalid": "Írj egy egyszavas rövidítést és egy kifejezést",
+    },
+    "values-de": {
+        "keyboards_title": "Tastaturen",
+        "text_substitution": "Textersetzung",
+        "one_hand": "Einhändige Tastatur",
+        "one_hand_left": "Links",
+        "one_hand_right": "Rechts",
+        "preview_characters": "Zeichenvorschau",
+        "sound_label": "Ton",
+        "predictive_text": "Prädiktiver Text",
+        "inline_predictive": "Integrierter prädiktiver Text",
+        "math_results": "Mathematische Ergebnisse anzeigen",
+        "more_settings": "Weitere Einstellungen",
+        "substitution_add": "Ersetzung hinzufügen",
+        "substitution_shortcut": "Kürzel",
+        "substitution_phrase": "Phrase",
+        "substitution_note": "Nur auf diesem Handy gespeichert, keine vorinstalliert. Kürzel und Leerzeichen tippen, um es zu erweitern.",
+        "substitution_empty": "Noch keine Ersetzungen",
+        "substitution_invalid": "Ein Kürzel aus einem Wort und eine Phrase eingeben",
+    },
+    "values-fr": {
+        "keyboards_title": "Claviers",
+        "text_substitution": "Remplacement de texte",
+        "one_hand": "Clavier à une main",
+        "one_hand_left": "Gauche",
+        "one_hand_right": "Droite",
+        "preview_characters": "Aperçu des caractères",
+        "sound_label": "Son",
+        "predictive_text": "Texte prédictif",
+        "inline_predictive": "Texte prédictif intégré",
+        "math_results": "Afficher les résultats mathématiques",
+        "more_settings": "Plus de réglages",
+        "substitution_add": "Ajouter un remplacement",
+        "substitution_shortcut": "Raccourci",
+        "substitution_phrase": "Phrase",
+        "substitution_note": "Stockés uniquement sur ce téléphone, aucun par défaut. Tapez le raccourci puis une espace pour le développer.",
+        "substitution_empty": "Aucun remplacement pour le moment",
+        "substitution_invalid": "Saisissez un raccourci d’un mot et une phrase",
+    },
+    "values-it": {
+        "keyboards_title": "Tastiere",
+        "text_substitution": "Sostituzione testo",
+        "one_hand": "Tastiera con una mano",
+        "one_hand_left": "Sinistra",
+        "one_hand_right": "Destra",
+        "preview_characters": "Anteprima caratteri",
+        "sound_label": "Suono",
+        "predictive_text": "Testo predittivo",
+        "inline_predictive": "Testo predittivo integrato",
+        "math_results": "Mostra risultati matematici",
+        "more_settings": "Altre impostazioni",
+        "substitution_add": "Aggiungi sostituzione",
+        "substitution_shortcut": "Abbreviazione",
+        "substitution_phrase": "Frase",
+        "substitution_note": "Salvate solo su questo telefono, nessuna predefinita. Scrivi l’abbreviazione e uno spazio per espanderla.",
+        "substitution_empty": "Nessuna sostituzione",
+        "substitution_invalid": "Inserisci un’abbreviazione di una parola e una frase",
+    },
+    "values-pt-rBR": {
+        "keyboards_title": "Teclados",
+        "text_substitution": "Substituição de texto",
+        "one_hand": "Teclado com uma mão",
+        "one_hand_left": "Esquerda",
+        "one_hand_right": "Direita",
+        "preview_characters": "Pré-visualizar caracteres",
+        "sound_label": "Som",
+        "predictive_text": "Texto preditivo",
+        "inline_predictive": "Texto preditivo integrado",
+        "math_results": "Mostrar resultados matemáticos",
+        "more_settings": "Mais ajustes",
+        "substitution_add": "Adicionar substituição",
+        "substitution_shortcut": "Atalho",
+        "substitution_phrase": "Frase",
+        "substitution_note": "Guardadas só neste celular, nenhuma de fábrica. Digite o atalho e um espaço para expandir.",
+        "substitution_empty": "Sem substituições ainda",
+        "substitution_invalid": "Digite um atalho de uma palavra e uma frase",
+    },
+    "values-pl": {
+        "keyboards_title": "Klawiatury",
+        "text_substitution": "Zastępowanie tekstu",
+        "one_hand": "Klawiatura jednoręczna",
+        "one_hand_left": "Lewa",
+        "one_hand_right": "Prawa",
+        "preview_characters": "Podgląd znaków",
+        "sound_label": "Dźwięk",
+        "predictive_text": "Tekst predykcyjny",
+        "inline_predictive": "Wbudowany tekst predykcyjny",
+        "math_results": "Pokaż wyniki matematyczne",
+        "more_settings": "Więcej ustawień",
+        "substitution_add": "Dodaj zastąpienie",
+        "substitution_shortcut": "Skrót",
+        "substitution_phrase": "Fraza",
+        "substitution_note": "Zapisane tylko na tym telefonie, bez żadnych fabrycznych. Wpisz skrót i spację, aby go rozwinąć.",
+        "substitution_empty": "Brak zastąpień",
+        "substitution_invalid": "Wpisz jednowyrazowy skrót i frazę",
+    },
+    "values-nl": {
+        "keyboards_title": "Toetsenborden",
+        "text_substitution": "Tekstvervanging",
+        "one_hand": "Eenhandig toetsenbord",
+        "one_hand_left": "Links",
+        "one_hand_right": "Rechts",
+        "preview_characters": "Tekenvoorbeeld",
+        "sound_label": "Geluid",
+        "predictive_text": "Voorspellende tekst",
+        "inline_predictive": "Ingebouwde voorspellende tekst",
+        "math_results": "Wiskundige resultaten tonen",
+        "more_settings": "Meer instellingen",
+        "substitution_add": "Vervanging toevoegen",
+        "substitution_shortcut": "Snelkoppeling",
+        "substitution_phrase": "Zin",
+        "substitution_note": "Alleen op deze telefoon bewaard, geen vooraf ingesteld. Typ de snelkoppeling en een spatie om uit te vouwen.",
+        "substitution_empty": "Nog geen vervangingen",
+        "substitution_invalid": "Voer een snelkoppeling van één woord en een zin in",
+    },
+}
+
+for folder, values in LOCALES11.items():
+    path = MAIN / "res" / folder / "strings.xml"
+    text = path.read_text(encoding="utf-8")
+    additions = "".join(
+        f'    <string name="{key}">"{value}"</string>\n'
+        for key, value in values.items()
+        if f'name="{key}"' not in text
+    )
+    if additions:
+        if "</resources>" not in text:
+            raise SystemExit(f"PATCH ANCHOR MISSING in {folder}/strings.xml: </resources>")
+        path.write_text(text.replace("</resources>", additions + "</resources>", 1), encoding="utf-8")
+        changed.append(str(path.relative_to(ROOT)))
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
