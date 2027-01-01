@@ -666,6 +666,7 @@ edit(
   private float deleteThumbX, deleteThumbHome, deleteThumbWidth;
   private RectF deleteRow;
   private boolean deleteDeferred, deleteSlideActive, deleteSlideTried;
+  private boolean passwordEditor;
   private int deleteSlideWords, deleteSlideMax;""",
 )
 edit(
@@ -702,8 +703,16 @@ edit(
     view,
     "  /** iPhone-style callout above a pressed character key. */\n"
     "  private void drawKeyPreview(Canvas c, Key k, boolean dark) {",
-    '''  private boolean deleteGestureEnabled() {
-    return imeMode && !privateEditor && !emojiSearch && settings.enabled("delete_slider", true);
+    '''  /**
+   * True only for password fields. The private-editor flag also covers fields that merely ask
+   * for no personalized learning (many chat apps), and those must still get the slider.
+   */
+  public void setPasswordEditor(boolean password) {
+    passwordEditor = password;
+  }
+
+  private boolean deleteGestureEnabled() {
+    return imeMode && !passwordEditor && !emojiSearch && settings.enabled("delete_slider", true);
   }
 
   /** Starts the slider over the delete row; false when the field cannot select. */
@@ -956,40 +965,31 @@ edit(
 # Service side: word boundaries before the cursor, selection, delete on release.
 edit(
     service,
+    """          EnterKey.primary(info == null ? 0 : info.imeOptions, searching));
+      refreshStrip();""",
+    """          EnterKey.primary(info == null ? 0 : info.imeOptions, searching));
+      // Fork change 2: only real password fields lose the delete slider; fields that
+      // merely ask for no personalized learning (privateEditor) keep it.
+      keyboard.setPasswordEditor(info != null && isSensitive(info));
+      refreshStrip();""",
+)
+edit(
+    service,
     "  private boolean inputViewActive;",
     """  private boolean inputViewActive;
-  // Fork change 2: delete-slider selection state.
+  // Fork change 2: delete-slider selection state. Blind mode is for fields that will
+  // not report the cursor or accept a selection: the slider still shows and counts
+  // words, and releasing deletes them without anything being marked on screen.
   private int slideCursor = -1, slideWords;
-  private int[] slideLengths = new int[0];""",
+  private int[] slideLengths = new int[0];
+  private boolean slideBlind;""",
 )
 edit(
     service,
     """  @Override
   public void shiftCheck() {""",
-    '''  /**
-   * Fork change 2: prepares word-by-word selection before the cursor. Returns how many words
-   * can be selected, or 0 when unavailable (search, password, existing selection, no text).
-   * The composition is finished first so the word in progress is never corrupted.
-   */
-  @Override
-  public int deleteSlideStart() {
-    endDictation();
-    slideCursor = -1;
-    slideWords = 0;
-    slideLengths = new int[0];
-    if (searching || sensitive || !settings.enabled("delete_slider", true)) return 0;
-    InputConnection ic = getCurrentInputConnection();
-    if (ic == null) return 0;
-    CharSequence selected = ic.getSelectedText(0);
-    if (selected != null && selected.length() > 0) return 0;
-    composition.finish();
-    SurroundingText surrounding = ic.getSurroundingText(0, 0, 0);
-    if (surrounding == null || surrounding.getOffset() < 0) return 0;
-    int cursor = surrounding.getOffset() + surrounding.getSelectionEnd();
-    if (cursor != surrounding.getOffset() + surrounding.getSelectionStart()) return 0;
-    CharSequence before = ic.getTextBeforeCursor(4096, 0);
-    if (before == null || before.length() == 0) return 0;
-    String value = before.toString();
+    '''  /** Word lengths before the cursor, cumulative from the last word backwards. */
+  private int[] slideWordLengths(String value) {
     java.util.List<Integer> lengths = new java.util.ArrayList<>();
     int end = value.length();
     while (end > 0 && lengths.size() < 24) {
@@ -1005,37 +1005,122 @@ edit(
         if (start == 0) break;
         word = removeLast(value.substring(0, start)).length();
       }
-      if (word == end || value.length() - word > cursor) break;
+      if (word == end) break;
       lengths.add(value.length() - word);
       end = word;
     }
-    if (lengths.isEmpty()) return 0;
-    slideCursor = cursor;
-    slideLengths = lengths.stream().mapToInt(Integer::intValue).toArray();
+    return lengths.stream().mapToInt(Integer::intValue).toArray();
+  }
+
+  /** Absolute cursor position, or -1 when the field will not report it. */
+  private int slideCursorPosition(InputConnection ic) {
+    SurroundingText surrounding = ic.getSurroundingText(0, 0, 0);
+    if (surrounding != null
+        && surrounding.getOffset() >= 0
+        && surrounding.getSelectionStart() == surrounding.getSelectionEnd())
+      return surrounding.getOffset() + surrounding.getSelectionEnd();
+    ExtractedText extracted = ic.getExtractedText(new ExtractedTextRequest(), 0);
+    if (extracted != null
+        && extracted.text != null
+        && extracted.selectionStart >= 0
+        && extracted.selectionStart == extracted.selectionEnd
+        && extracted.selectionEnd <= extracted.text.length())
+      return extracted.startOffset + extracted.selectionEnd;
+    return -1;
+  }
+
+  /**
+   * Fork change 2: prepares word-by-word deletion before the cursor. Returns how many words
+   * can be marked, or 0 when unavailable (search, password, existing selection, no text).
+   * Fields that will not report the cursor or accept a selection still get the slider in
+   * blind mode: it shows and counts words, and releasing deletes them unmarked. The
+   * composition is finished first so the word in progress is never corrupted.
+   */
+  @Override
+  public int deleteSlideStart() {
+    endDictation();
+    slideCursor = -1;
+    slideWords = 0;
+    slideLengths = new int[0];
+    slideBlind = false;
+    if (searching || sensitive || !settings.enabled("delete_slider", true)) return 0;
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return 0;
+    CharSequence selected = ic.getSelectedText(0);
+    if (selected != null && selected.length() > 0) return 0;
+    composition.finish();
+    CharSequence before = ic.getTextBeforeCursor(4096, 0);
+    if (before != null && before.length() == 0) return 0;
+    if (before == null) {
+      // The field will not show its text either: count words by the drag alone and
+      // delete them with word-delete key events on release, never more than dragged.
+      slideBlind = true;
+      return 12;
+    }
+    slideLengths = slideWordLengths(before.toString());
+    if (slideLengths.length == 0) return 0;
+    int cursor = slideCursorPosition(ic);
+    if (cursor >= slideLengths[slideLengths.length - 1]) {
+      slideCursor = cursor;
+    } else {
+      slideBlind = true;
+    }
     return slideLengths.length;
   }
 
   @Override
   public boolean deleteSlideTo(int words) {
     InputConnection ic = getCurrentInputConnection();
-    if (ic == null || slideCursor < 0) return false;
-    int clamped = Math.max(0, Math.min(words, slideLengths.length));
+    if (ic == null) return false;
+    int max = slideLengths.length == 0 ? 12 : slideLengths.length;
+    int clamped = Math.max(0, Math.min(words, max));
+    if (slideBlind) {
+      slideWords = clamped;
+      return true;
+    }
+    if (slideCursor < 0) return false;
     int length = clamped == 0 ? 0 : slideLengths[clamped - 1];
-    boolean ok = ic.setSelection(slideCursor - length, slideCursor);
-    if (ok) slideWords = clamped;
-    return ok;
+    if (ic.setSelection(slideCursor - length, slideCursor)) {
+      slideWords = clamped;
+      return true;
+    }
+    // The field refused the selection: keep the slider, delete unmarked on release.
+    slideBlind = true;
+    slideWords = clamped;
+    return true;
+  }
+
+  /** One word-delete key event, for fields that accept nothing else. */
+  private void slideWordDeleteKey(InputConnection ic) {
+    ic.sendKeyEvent(
+        new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, 0, KeyEvent.META_CTRL_ON));
+    ic.sendKeyEvent(
+        new KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL, 0, KeyEvent.META_CTRL_ON));
   }
 
   @Override
   public void deleteSlideEnd(boolean commit) {
     InputConnection ic = getCurrentInputConnection();
-    if (ic != null && slideCursor >= 0) {
-      if (commit && slideWords > 0) ic.commitText("", 1);
-      else ic.setSelection(slideCursor, slideCursor);
+    if (ic != null && commit && slideWords > 0) {
+      if (!slideBlind && slideCursor >= 0) {
+        ic.commitText("", 1);
+      } else if (slideLengths.length > 0) {
+        // Re-read before deleting so only the dragged words, as they stand now, go.
+        CharSequence before = ic.getTextBeforeCursor(4096, 0);
+        int[] fresh = before == null ? new int[0] : slideWordLengths(before.toString());
+        int words = Math.min(slideWords, fresh.length);
+        if (words == 0 || !ic.deleteSurroundingText(fresh[words - 1], 0))
+          for (int i = 0; i < slideWords; i++) slideWordDeleteKey(ic);
+      } else {
+        for (int i = 0; i < slideWords; i++) slideWordDeleteKey(ic);
+      }
+    } else if (ic != null && !slideBlind && slideCursor >= 0) {
+      ic.setSelection(slideCursor, slideCursor);
     }
     slideCursor = -1;
     slideWords = 0;
     slideLengths = new int[0];
+    slideBlind = false;
     updateShift();
     refreshStrip();
   }
