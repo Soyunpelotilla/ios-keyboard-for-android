@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction),
-4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions)
-and 6 (automatic dictation punctuation) on a fresh upstream checkout.
+4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions),
+6 (automatic dictation punctuation) and 7 (hide after Search/Go) on a fresh
+upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
 this script fails and the workflow publishes nothing. Running it twice changes
@@ -3435,6 +3436,80 @@ edit(
     "| Optional dictation | Installed speech-recognition provider, usually Google; audio may be uploaded after separate approval. "
     "Automatic punctuation (fork change, on by default) asks that provider to format the recognized text; "
     "in Spanish a missing opening ¿ or ¡ is added locally. No audio or text is stored by this keyboard |",
+)
+
+
+# ---------------------------------------------------------------- change 7: hide after Search/Go
+# Browsers keep focus in the address/search bar after a search, so without
+# this the keyboard stays open over the results. Only Search and Go hide it:
+# Send (messages, keep typing), Next (forms), Done and a plain return keep
+# the upstream behaviour.
+
+enter_key = JAVA / "EnterKey.java"
+edit(
+    enter_key,
+    """      default:
+        return false;
+    }
+  }
+}
+""",
+    """      default:
+        return false;
+    }
+  }
+
+  /**
+   * Fork change 7: true when the keyboard hides itself after performing the
+   * editor action. Search and Go only; Send, Next, Done and a plain return
+   * leave it open, as upstream.
+   */
+  static boolean hidesAfter(int action) {
+    return action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_GO;
+  }
+}
+""",
+    marker="hidesAfter",
+)
+
+edit(
+    service,
+    """      ic.performEditorAction(action);
+    } else ic.commitText("\\n", 1);""",
+    """      ic.performEditorAction(action);
+      // Fork change 7: close over the results after Search/Go; the editor
+      // (a browser bar, say) keeps focus, so it would stay open otherwise.
+      if (EnterKey.hidesAfter(action)) requestHideSelf(0);
+    } else ic.commitText("\\n", 1);""",
+    marker="EnterKey.hidesAfter(action)",
+)
+
+edit(
+    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/EnterKeyTest.java",
+    """  @Test public void emojiSearchUsesThePrimaryKey() {
+    assertTrue(EnterKey.primary(EditorInfo.IME_ACTION_UNSPECIFIED, true));
+  }
+}
+""",
+    """  @Test public void emojiSearchUsesThePrimaryKey() {
+    assertTrue(EnterKey.primary(EditorInfo.IME_ACTION_UNSPECIFIED, true));
+  }
+
+  @Test public void searchAndGoHideTheKeyboard() {
+    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_SEARCH));
+    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_GO));
+  }
+
+  @Test public void otherActionsKeepTheKeyboardOpen() {
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_SEND));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_NEXT));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_DONE));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_NONE));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_UNSPECIFIED));
+  }
+}
+""",
+    marker="searchAndGoHideTheKeyboard",
 )
 
 
