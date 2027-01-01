@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction),
 4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions),
-6 (automatic dictation punctuation), 7 (hide after search) and 8 (better
-predictions: two-word context, recency, taps and personal words) on a fresh
-upstream checkout.
+6 (automatic dictation punctuation), 7 (hide after search), 8 (better
+predictions: two-word context, recency, taps and personal words) and 9 (a
+magnifying glass instead of the Search label) on a fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
 this script fails and the workflow publishes nothing. Running it twice changes
@@ -4624,6 +4624,126 @@ edit(
     "Learned word-pair counts, when learning is enabled",
     "Learned word counts, when learning is enabled",
     marker="Learned word counts, when",
+)
+
+# ---------------------------------------------------------------- change 9: search magnifier
+# Jonás asked for the iPhone search key: the same blue key, but a white
+# magnifying glass where the localized "Search" label was. Only the drawing
+# changes; the label stays in enterLabel, and Go, Send, Done, Next and a
+# plain return keep their existing labels and behaviour (change 7 included).
+
+edit(
+    enter_key,
+    """  /**
+   * Fork change 7: true when the keyboard hides itself after Enter.""",
+    """  /**
+   * Fork change 9: true when the blue return key draws a magnifying glass
+   * instead of its label. That is the Search action, and the keyboard's own
+   * emoji search, whose key is already the primary Search key. Go, Send,
+   * Done, Next and a plain return keep their labels.
+   */
+  static boolean searchIcon(int imeOptions, boolean searching) {
+    if (searching) return true;
+    if ((imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return false;
+    return (imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEARCH;
+  }
+
+  /**
+   * Fork change 7: true when the keyboard hides itself after Enter.""",
+    marker="searchIcon",
+)
+
+edit(
+    view,
+    """  // Search, Go, Send and Done draw as a blue key with a white label, as on iOS.
+  private boolean primaryEnter;""",
+    """  // Search, Go, Send and Done draw as a blue key with a white label, as on iOS.
+  private boolean primaryEnter;
+  // Fork change 9: Search draws a white magnifying glass instead of its label.
+  private boolean searchEnter;
+
+  public void setSearchEnter(boolean value) {
+    if (searchEnter == value) return;
+    searchEnter = value;
+    invalidate();
+  }""",
+    marker="private boolean searchEnter;",
+)
+edit(
+    view,
+    "    enterLabel = action;\n",
+    "    enterLabel = action;\n    searchEnter = false;\n",
+    marker="searchEnter = false;",
+)
+edit(
+    view,
+    """          if (imeMode && !enterLabel.isEmpty()) {
+            // 0xfffffffe: pure white on the blue key, outside the dark-theme colour mapping.
+            fill(blueEnter(k) ? 0xfffffffe : Color.BLACK);
+            paint.setTypeface(font);
+            paint.setTextSize(36);
+            paint.setTextAlign(Paint.Align.CENTER);
+            c.drawText(enterLabel, 0, 12, paint);
+            break;
+          }""",
+    """          if (imeMode && !enterLabel.isEmpty()) {
+            // 0xfffffffe: pure white on the blue key, outside the dark-theme colour mapping.
+            fill(blueEnter(k) ? 0xfffffffe : Color.BLACK);
+            if (searchEnter && blueEnter(k)) {
+              // Fork change 9: the iPhone magnifying glass, drawn rather than
+              // typeset so no emoji font is involved. enterLabel still holds
+              // the localized "Search" wording.
+              paint.setStyle(Paint.Style.STROKE);
+              paint.setStrokeWidth(6.5f);
+              paint.setStrokeCap(Paint.Cap.ROUND);
+              paint.setStrokeJoin(Paint.Join.ROUND);
+              c.drawCircle(-10, -10, 31, paint);
+              c.drawLine(13, 13, 35, 35, paint);
+            } else {
+              paint.setTypeface(font);
+              paint.setTextSize(36);
+              paint.setTextAlign(Paint.Align.CENTER);
+              c.drawText(enterLabel, 0, 12, paint);
+            }
+            break;
+          }""",
+    marker="Fork change 9: the iPhone magnifying glass",
+)
+
+edit(
+    service,
+    """      keyboard.setPasswordEditor(info != null && isSensitive(info));
+      refreshStrip();""",
+    """      keyboard.setPasswordEditor(info != null && isSensitive(info));
+      refreshStrip();
+      keyboard.setSearchEnter(
+          EnterKey.searchIcon(info == null ? 0 : info.imeOptions, searching));""",
+    marker="keyboard.setSearchEnter(",
+)
+
+edit(
+    enter_test,
+    "  private static final int WEB =\n",
+    """  @Test public void searchDrawsTheMagnifyingGlass() {
+    assertTrue(EnterKey.searchIcon(EditorInfo.IME_ACTION_SEARCH, false));
+    assertTrue(EnterKey.searchIcon(EditorInfo.IME_ACTION_UNSPECIFIED, true));
+  }
+
+  @Test public void otherEntersKeepTheirLabels() {
+    assertFalse(EnterKey.searchIcon(EditorInfo.IME_ACTION_GO, false));
+    assertFalse(EnterKey.searchIcon(EditorInfo.IME_ACTION_SEND, false));
+    assertFalse(EnterKey.searchIcon(EditorInfo.IME_ACTION_DONE, false));
+    assertFalse(EnterKey.searchIcon(EditorInfo.IME_ACTION_NEXT, false));
+    assertFalse(EnterKey.searchIcon(EditorInfo.IME_ACTION_UNSPECIFIED, false));
+    assertFalse(EnterKey.searchIcon(EditorInfo.IME_ACTION_NONE, false));
+    assertFalse(
+        EnterKey.searchIcon(
+            EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_ENTER_ACTION, false));
+  }
+
+  private static final int WEB =
+""",
+    marker="searchDrawsTheMagnifyingGlass",
 )
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
