@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction),
-4 (on-device learning for those predictions) and 5 (iOS-style emoji suggestions)
-on a fresh upstream checkout.
+4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions)
+and 6 (automatic dictation punctuation) on a fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
 this script fails and the workflow publishes nothing. Running it twice changes
@@ -3155,6 +3155,278 @@ edit(
     "| Suggested emoji (fork change) | Fixed word-to-emoji lists per language, locally; "
     "nothing is learned or stored, and never in password, private or no-learning, "
     "email or URL fields |",
+)
+
+
+# ---------------------------------------------------------------- change 6: dictation punctuation
+# As iOS: the recognizer is asked to infer unspoken punctuation (periods,
+# commas, question marks) from pauses and intonation, instead of the user
+# saying "punto" or "coma" (those words are never converted). Android's
+# formatting extra exists since API 33, this app's minimum; providers that
+# do not support it simply ignore it. Locally, Spanish closing ? or ! from
+# the recognizer gain their opening ¿ or ¡ when missing. Nothing else is
+# rewritten: no forced final period, no doubled marks, links untouched.
+
+DICTATION_PUNCTUATION_JAVA = r"""// SPDX-License-Identifier: GPL-3.0-only
+package hu.keyboard.proof;
+
+import java.util.Locale;
+
+/**
+ * Fork change 6: the small local half of automatic dictation punctuation.
+ * The recognizer infers the marks; in Spanish this only adds a missing
+ * opening ¿ or ¡ to a sentence the recognizer already closed with ? or !.
+ * It never converts spoken words such as "punto" into marks, never adds a
+ * final period, and leaves links and existing marks alone. Applied to each
+ * fresh partial and to the final text, so a rewritten partial cannot
+ * accumulate marks: formatting is idempotent.
+ */
+final class DictationPunctuation {
+  private DictationPunctuation() {}
+
+  static String format(String languageTag, String text) {
+    if (text == null || text.isEmpty() || languageTag == null) return text;
+    String language = languageTag.split("[-_]")[0].toLowerCase(Locale.ROOT);
+    if (!"es".equals(language)) return text;
+    if (text.indexOf('?') < 0 && text.indexOf('!') < 0) return text;
+
+    StringBuilder out = new StringBuilder(text.length() + 4);
+    int sentenceStart = 0;
+    int i = 0;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      boolean boundary = c == '\n' || c == '…' || c == '.' || c == '?' || c == '!';
+      // A dot between digits is a decimal or a version, not a sentence end.
+      if (c == '.' && i > 0 && i + 1 < text.length()
+          && Character.isDigit(text.charAt(i - 1))
+          && Character.isDigit(text.charAt(i + 1))) boundary = false;
+      if (!boundary) {
+        i++;
+        continue;
+      }
+      // One terminal run ("...", "?!", "…") ends one sentence; closing
+      // quotes and brackets after it belong to that sentence.
+      int end = i + 1;
+      if (c != '\n') {
+        while (end < text.length() && ".?!…".indexOf(text.charAt(end)) >= 0) end++;
+        while (end < text.length() && "\"'”’»)]".indexOf(text.charAt(end)) >= 0) end++;
+      }
+      appendSentence(out, text, sentenceStart, end, c);
+      sentenceStart = end;
+      i = end;
+    }
+    if (sentenceStart < text.length())
+      appendSentence(out, text, sentenceStart, text.length(), '\0');
+    return out.toString();
+  }
+
+  private static void appendSentence(
+      StringBuilder out, String text, int start, int end, char terminal) {
+    String sentence = text.substring(start, end);
+    char opener = terminal == '?' ? '¿' : terminal == '!' ? '¡' : '\0';
+    if (opener == '\0'
+        || sentence.indexOf(opener) >= 0
+        || sentence.contains("://")
+        || sentence.toLowerCase(Locale.ROOT).contains("www.")) {
+      out.append(sentence);
+      return;
+    }
+    int at = 0;
+    while (at < sentence.length()
+        && (Character.isWhitespace(sentence.charAt(at))
+            || "«“\"'([{—–-".indexOf(sentence.charAt(at)) >= 0)) at++;
+    boolean hasLetter = false;
+    for (int j = at; j < sentence.length(); j++)
+      if (Character.isLetter(sentence.charAt(j))) {
+        hasLetter = true;
+        break;
+      }
+    if (!hasLetter) {
+      out.append(sentence);
+      return;
+    }
+    out.append(sentence, 0, at).append(opener).append(sentence.substring(at));
+  }
+}
+"""
+write_new(JAVA / "DictationPunctuation.java", DICTATION_PUNCTUATION_JAVA)
+write_new(
+    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/DictationPunctuationTest.java",
+    r"""// SPDX-License-Identifier: GPL-3.0-only
+package hu.keyboard.proof;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+import org.junit.Test;
+
+public final class DictationPunctuationTest {
+  private static String es(String text) {
+    return DictationPunctuation.format("es-ES", text);
+  }
+
+  @Test public void missingSpanishOpenersAreAdded() {
+    assertEquals("¿Qué tal?", es("Qué tal?"));
+    assertEquals("¡Vale!", es("Vale!"));
+    assertEquals("Hola. ¿Qué tal? ¡Muy bien!", es("Hola. Qué tal? Muy bien!"));
+    assertEquals("¿Vienes mañana?\n¡Claro!", es("Vienes mañana?\nClaro!"));
+    assertEquals("«¿Qué tal?»", es("«Qué tal?»"));
+  }
+
+  @Test public void existingMarksAreNeverDoubled() {
+    assertEquals("¿Qué tal?", es("¿Qué tal?"));
+    assertEquals("¡Vale!", es("¡Vale!"));
+    assertEquals("¿Qué tal?!", es("Qué tal?!"));
+    assertEquals("¿Qué tal?", es(es("Qué tal?")));
+  }
+
+  @Test public void nothingElseIsRewritten() {
+    assertEquals("hola coma qué tal", es("hola coma qué tal"));
+    assertEquals("vale punto nos vemos", es("vale punto nos vemos"));
+    assertEquals("Son las 3.30. ¿Vale?", es("Son las 3.30. Vale?"));
+    assertEquals("Mira https://example.com/a?b=1", es("Mira https://example.com/a?b=1"));
+    assertEquals("", es(""));
+    assertNull(DictationPunctuation.format("es-ES", null));
+    assertEquals("How are you?", DictationPunctuation.format("en-US", "How are you?"));
+  }
+}
+""",
+)
+
+dictation = JAVA / "Dictation.java"
+edit(
+    dictation,
+    """  private SpeechRecognizer recognizer;
+  private boolean active;""",
+    """  private SpeechRecognizer recognizer;
+  private boolean active;
+  // Fork change 6: automatic punctuation, decided when dictation starts.
+  private boolean punctuation = true;
+  private String languageTag;""",
+)
+edit(
+    dictation,
+    """    cancel();
+    ComponentName component = service(context);""",
+    """    cancel();
+    punctuation = new KeyboardSettings(context).enabled("dictation_punctuation", true);
+    languageTag = tag;
+    ComponentName component = service(context);""",
+)
+edit(
+    dictation,
+    "    intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);\n",
+    """    // Fork change 6: ask the recognizer to infer unspoken punctuation from
+    // pauses and intonation, as iOS does. The extra exists since API 33,
+    // this app's minimum; a provider without formatting ignores it, and
+    // the first hypothesis is then the plain text as before. With
+    // formatting the list holds the formatted text first and the raw text
+    // second, hence two results.
+    intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, punctuation ? 2 : 1);
+    if (punctuation)
+      intent.putExtra(
+          RecognizerIntent.EXTRA_ENABLE_FORMATTING,
+          RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY);
+""",
+)
+edit(
+    dictation,
+    """  private static String first(Bundle results) {""",
+    """  /** Spanish opening marks for recognizer-closed sentences; see the helper. */
+  private String formatted(String text) {
+    return punctuation ? DictationPunctuation.format(languageTag, text) : text;
+  }
+
+  private static String first(Bundle results) {""",
+)
+edit(
+    dictation,
+    """      String text = first(results);
+      cancel();
+      listener.done(text);""",
+    """      String text = formatted(first(results));
+      cancel();
+      listener.done(text);""",
+)
+edit(
+    dictation,
+    "      if (current()) listener.partial(first(results));",
+    "      if (current()) listener.partial(formatted(first(results)));",
+)
+
+# Setting in the dictation section, on by default.
+edit(
+    settings,
+    """    toggle(getString(R.string.microphone_dictation), "dictation", true);
+    row(
+        getString(R.string.microphone_permission),""",
+    """    toggle(getString(R.string.microphone_dictation), "dictation", true);
+    toggle(getString(R.string.dictation_punctuation), "dictation_punctuation", true);
+    note(
+        getString(R.string.dictation_punctuation_note));
+    row(
+        getString(R.string.microphone_permission),""",
+)
+
+PUNCTUATION_LOCALES = {
+    "values": {
+        "dictation_punctuation": "Dictation punctuation",
+        "dictation_punctuation_note": "Asks the recognizer to infer periods, commas and question marks from pauses and intonation, as on iOS, instead of saying them. It depends on this phone's recognizer: some ignore the request and return plain text. In Spanish, a missing opening ¿ or ¡ is added locally. Turning it off returns to plain dictation.",
+    },
+    "values-es": {
+        "dictation_punctuation": "Puntuación al dictar",
+        "dictation_punctuation_note": "Pide al reconocedor que intuya puntos, comas e interrogaciones por las pausas y la entonación, como en iOS, sin tener que decirlos. Depende del reconocedor de este móvil: algunos ignoran la petición y devuelven texto sin puntuar. Si falta la ¿ o la ¡ de apertura, se añade en el propio teclado. Apagarlo vuelve al dictado de antes.",
+    },
+    "values-hu": {
+        "dictation_punctuation": "Írásjelek diktáláskor",
+        "dictation_punctuation_note": "Megkéri a felismerőt, hogy a szünetekből és a hanglejtésből következtessen a pontokra, vesszőkre és kérdőjelekre, mint iOS-en, ahelyett hogy kimondanád őket. A telefon felismerőjétől függ: némelyik figyelmen kívül hagyja a kérést, és írásjelek nélküli szöveget ad. Kikapcsolva a diktálás a régi módon működik.",
+    },
+    "values-de": {
+        "dictation_punctuation": "Satzzeichen beim Diktieren",
+        "dictation_punctuation_note": "Bittet den Erkenner, Punkte, Kommas und Fragezeichen aus Pausen und Betonung zu schließen, wie auf iOS, statt sie auszusprechen. Es hängt vom Erkenner dieses Telefons ab: Manche ignorieren die Bitte und liefern Text ohne Satzzeichen. Ausgeschaltet diktiert es wie bisher.",
+    },
+    "values-fr": {
+        "dictation_punctuation": "Ponctuation en dictée",
+        "dictation_punctuation_note": "Demande au reconnaisseur de deviner points, virgules et points d’interrogation d’après les pauses et l’intonation, comme sur iOS, au lieu de les dire. Cela dépend du reconnaisseur de ce téléphone : certains ignorent la demande et rendent un texte sans ponctuation. Désactivé, la dictée redevient comme avant.",
+    },
+    "values-it": {
+        "dictation_punctuation": "Punteggiatura nella dettatura",
+        "dictation_punctuation_note": "Chiede al riconoscitore di intuire punti, virgole e punti interrogativi da pause e intonazione, come su iOS, invece di dirli. Dipende dal riconoscitore di questo telefono: alcuni ignorano la richiesta e restituiscono testo senza punteggiatura. Disattivandolo, la dettatura torna come prima.",
+    },
+    "values-pt-rBR": {
+        "dictation_punctuation": "Pontuação ao ditar",
+        "dictation_punctuation_note": "Pede ao reconhecedor que adivinhe pontos, vírgulas e pontos de interrogação pelas pausas e pela entoação, como no iOS, em vez de os dizeres. Depende do reconhecedor deste telemóvel: alguns ignoram o pedido e devolvem texto sem pontuação. Desligado, o ditado volta ao de antes.",
+    },
+    "values-pl": {
+        "dictation_punctuation": "Interpunkcja w dyktowaniu",
+        "dictation_punctuation_note": "Prosi rozpoznawacz, by zgadywał kropki, przecinki i znaki zapytania z pauz i intonacji, jak w iOS, zamiast je wypowiadać. Zależy to od rozpoznawacza tego telefonu: niektóre ignorują prośbę i zwracają tekst bez interpunkcji. Po wyłączeniu dyktowanie działa jak wcześniej.",
+    },
+    "values-nl": {
+        "dictation_punctuation": "Leestekens bij dicteren",
+        "dictation_punctuation_note": "Vraagt de herkenner om punten, komma’s en vraagtekens uit pauzes en intonatie af te leiden, zoals op iOS, in plaats van ze uit te spreken. Het hangt af van de herkenner van deze telefoon: sommige negeren het verzoek en geven tekst zonder leestekens. Uitgeschakeld dicteert het weer als voorheen.",
+    },
+}
+
+for folder, values in PUNCTUATION_LOCALES.items():
+    path = MAIN / "res" / folder / "strings.xml"
+    text = path.read_text(encoding="utf-8")
+    additions = "".join(
+        f'    <string name="{key}">"{values[key]}"</string>\n'
+        for key in ("dictation_punctuation", "dictation_punctuation_note")
+        if f'name="{key}"' not in text
+    )
+    if additions:
+        if "</resources>" not in text:
+            raise SystemExit(f"PATCH ANCHOR MISSING in {folder}/strings.xml: </resources>")
+        path.write_text(text.replace("</resources>", additions + "</resources>", 1), encoding="utf-8")
+        changed.append(str(path.relative_to(ROOT)))
+
+edit(
+    privacy,
+    "| Optional dictation | Installed speech-recognition provider, usually Google; audio may be uploaded after separate approval |",
+    "| Optional dictation | Installed speech-recognition provider, usually Google; audio may be uploaded after separate approval. "
+    "Automatic punctuation (fork change, on by default) asks that provider to format the recognized text; "
+    "in Spanish a missing opening ¿ or ¡ is added locally. No audio or text is stored by this keyboard |",
 )
 
 
