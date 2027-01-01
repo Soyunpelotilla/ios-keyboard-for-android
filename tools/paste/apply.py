@@ -793,23 +793,36 @@ edit(
     return true;
   }
 
-  /** The delete row as a track: blue fill behind the thumb, one tick per word. */
+  /**
+   * The delete row as a ruler track, as in the reference concept: grey track with
+   * short and long ticks along its whole length, a soft light-blue fill to the
+   * right of the thumb, and a blue thumb with a thin white ring round the icon.
+   * The ticks are decoration only; words are still selected one per 90 units.
+   */
   private void drawDeleteSlider(Canvas c, boolean dark) {
     RectF row = deleteRow;
     int blue = dark ? 0xff0a84ff : 0xff007aff;
-    fill(dark ? 0x2affffff : 0xf0ffffff);
+    fill(dark ? 0xff3c3c3e : 0xffd3d4da);
     c.drawRoundRect(row, 26, 26, paint);
     c.save();
     Path clip = new Path();
     clip.addRoundRect(row, 26, 26, Path.Direction.CW);
     c.clipPath(clip);
-    fill(blue);
+    fill(dark ? 0xff7ea6cf : 0xffc9e1fc);
     c.drawRect(deleteThumbX, row.top, row.right, row.bottom, paint);
-    for (int i = 0; i < deleteSlideMax; i++) {
-      float tx = deleteThumbHome - 36 - i * 90;
-      if (tx < row.left + 24) break;
-      fill(tx > deleteThumbX ? 0x99ffffff : (dark ? 0x66ffffff : 0xffbfc0c5));
-      c.drawRoundRect(new RectF(tx - 2, row.centerY() - 22, tx + 2, row.centerY() + 22), 2, 2, paint);
+    for (int i = 0; ; i++) {
+      float tx = row.left + 36 + i * 36;
+      if (tx > row.right - 24) break;
+      float half = i % 5 == 0 ? 26 : 14;
+      fill(
+          tx > deleteThumbX
+              ? (dark ? 0xff4f7396 : 0xff8fb8e8)
+              : (dark ? 0xff8e8e93 : 0xff9a9ba1));
+      c.drawRoundRect(
+          new RectF(tx - 1.75f, row.centerY() - half, tx + 1.75f, row.centerY() + half),
+          1.75f,
+          1.75f,
+          paint);
     }
     c.restore();
     RectF thumb =
@@ -824,6 +837,12 @@ edit(
     paint.clearShadowLayer();
     c.save();
     c.translate(deleteThumbX, row.centerY());
+    // Thin white ring round the icon, as in the reference concept.
+    fill(0xfffffffe);
+    paint.setStyle(Paint.Style.STROKE);
+    paint.setStrokeWidth(3.5f);
+    c.drawCircle(0, 0, 42, paint);
+    c.scale(0.78f, 0.78f);
     Path p = new Path();
     p.moveTo(-30, 0);
     p.lineTo(-12, -22);
