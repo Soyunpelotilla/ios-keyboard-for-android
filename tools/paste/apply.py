@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction),
 4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions),
-6 (automatic dictation punctuation) and 7 (hide after Search/Go) on a fresh
+6 (automatic dictation punctuation) and 7 (hide after search) on a fresh
 upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
@@ -3439,13 +3439,21 @@ edit(
 )
 
 
-# ---------------------------------------------------------------- change 7: hide after Search/Go
-# Browsers keep focus in the address/search bar after a search, so without
-# this the keyboard stays open over the results. Only Search and Go hide it:
-# Send (messages, keep typing), Next (forms), Done and a plain return keep
-# the upstream behaviour.
+# ---------------------------------------------------------------- change 7: hide after search
+# Browsers and web pages keep focus in the search field after a search, so
+# without this the keyboard stays open over the results. Search/Go actions
+# hide it. So do single-line web fields (a web page's own search box, say)
+# that declare no action: there the committed newline is what submits the
+# search. Send (messages, keep typing), Next (forms), Done, multi-line
+# fields and a plain return in ordinary text keep the upstream behaviour.
 
 enter_key = JAVA / "EnterKey.java"
+edit(
+    enter_key,
+    "import android.view.inputmethod.EditorInfo;\n",
+    "import android.text.InputType;\nimport android.view.inputmethod.EditorInfo;\n",
+    marker="import android.text.InputType;",
+)
 edit(
     enter_key,
     """      default:
@@ -3460,12 +3468,28 @@ edit(
   }
 
   /**
-   * Fork change 7: true when the keyboard hides itself after performing the
-   * editor action. Search and Go only; Send, Next, Done and a plain return
-   * leave it open, as upstream.
+   * Fork change 7: true when the keyboard hides itself after Enter. Search
+   * and Go actions do. A single-line web field (web edit text or URI, not
+   * multi-line) with no declared action does too: its search box submits on
+   * the committed newline, and the page keeps focus over the results. Send,
+   * Next, Done and a plain return in ordinary text leave it open.
    */
-  static boolean hidesAfter(int action) {
-    return action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_GO;
+  static boolean hidesAfter(int imeOptions, int inputType) {
+    int action = imeOptions & EditorInfo.IME_MASK_ACTION;
+    if (action == EditorInfo.IME_ACTION_SEND
+        || action == EditorInfo.IME_ACTION_NEXT
+        || action == EditorInfo.IME_ACTION_DONE) return false;
+    boolean performsAction =
+        (imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+            && action != EditorInfo.IME_ACTION_NONE
+            && action != EditorInfo.IME_ACTION_UNSPECIFIED;
+    if (performsAction)
+      return action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_GO;
+    if ((inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+        || (inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0) return false;
+    int variation = inputType & InputType.TYPE_MASK_VARIATION;
+    return variation == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+        || variation == InputType.TYPE_TEXT_VARIATION_URI;
   }
 }
 """,
@@ -3477,15 +3501,23 @@ edit(
     """      ic.performEditorAction(action);
     } else ic.commitText("\\n", 1);""",
     """      ic.performEditorAction(action);
-      // Fork change 7: close over the results after Search/Go; the editor
-      // (a browser bar, say) keeps focus, so it would stay open otherwise.
-      if (EnterKey.hidesAfter(action)) requestHideSelf(0);
-    } else ic.commitText("\\n", 1);""",
-    marker="EnterKey.hidesAfter(action)",
+    } else ic.commitText("\\n", 1);
+    // Fork change 7: close over the results after a search; the editor (a
+    // browser bar or a web page's search box) keeps focus, so the keyboard
+    // would stay open otherwise. Send/Next/Done never reach this as true.
+    if (EnterKey.hidesAfter(info.imeOptions, info.inputType)) requestHideSelf(0);""",
+    marker="EnterKey.hidesAfter(info.imeOptions, info.inputType)",
 )
 
+enter_test = ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/EnterKeyTest.java"
 edit(
-    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/EnterKeyTest.java",
+    enter_test,
+    "import android.view.inputmethod.EditorInfo;\n",
+    "import android.text.InputType;\nimport android.view.inputmethod.EditorInfo;\n",
+    marker="import android.text.InputType;",
+)
+edit(
+    enter_test,
     """  @Test public void emojiSearchUsesThePrimaryKey() {
     assertTrue(EnterKey.primary(EditorInfo.IME_ACTION_UNSPECIFIED, true));
   }
@@ -3495,17 +3527,42 @@ edit(
     assertTrue(EnterKey.primary(EditorInfo.IME_ACTION_UNSPECIFIED, true));
   }
 
+  private static final int WEB =
+      InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+  private static final int URI =
+      InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+  private static final int TEXT = InputType.TYPE_CLASS_TEXT;
+
   @Test public void searchAndGoHideTheKeyboard() {
-    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_SEARCH));
-    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_GO));
+    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_SEARCH, TEXT));
+    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_GO, TEXT));
   }
 
-  @Test public void otherActionsKeepTheKeyboardOpen() {
-    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_SEND));
-    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_NEXT));
-    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_DONE));
-    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_NONE));
-    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_UNSPECIFIED));
+  @Test public void singleLineWebFieldsHideTheKeyboard() {
+    // A web page's own search box declares no action; the newline submits.
+    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_UNSPECIFIED, WEB));
+    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_NONE, WEB));
+    assertTrue(
+        EnterKey.hidesAfter(
+            EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_ENTER_ACTION, WEB));
+    assertTrue(EnterKey.hidesAfter(EditorInfo.IME_ACTION_UNSPECIFIED, URI));
+  }
+
+  @Test public void otherEntersKeepTheKeyboardOpen() {
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_SEND, TEXT));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_NEXT, TEXT));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_DONE, TEXT));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_SEND, WEB));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_NEXT, WEB));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_DONE, WEB));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_UNSPECIFIED, TEXT));
+    assertFalse(EnterKey.hidesAfter(EditorInfo.IME_ACTION_NONE, TEXT));
+    assertFalse(
+        EnterKey.hidesAfter(
+            EditorInfo.IME_ACTION_UNSPECIFIED, WEB | InputType.TYPE_TEXT_FLAG_MULTI_LINE));
+    assertFalse(
+        EnterKey.hidesAfter(
+            EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_ENTER_ACTION, TEXT));
   }
 }
 """,
