@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction),
 4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions),
-6 (automatic dictation punctuation) and 7 (hide after search) on a fresh
+6 (automatic dictation punctuation), 7 (hide after search) and 8 (better
+predictions: two-word context, recency, taps and personal words) on a fresh
 upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
@@ -31,13 +32,15 @@ def edit(path, old, new, count=1, marker=None):
     changed.append(str(path.relative_to(ROOT)))
 
 
-def edit_any(path, variants):
+def edit_any(path, variants, marker=None):
     """Like edit(), for anchors that differ between the author's latest
     release tag (what the workflow builds) and their main branch: the strip
     latch landed on main after v0.8.4-preview was tagged, so change 3 must
     fit both shapes. First variant whose anchor is present wins; if any
     variant's replacement is already there, nothing changes."""
     text = path.read_text(encoding="utf-8")
+    if marker is not None and marker in text:
+        return  # already applied, then rewritten by a later change
     if any(new in text for _, new in variants):
         return  # already applied, in either shape
     for old, new in variants:
@@ -1817,6 +1820,7 @@ edit_any(
   }""",
         ),
     ],
+    marker="noteOfferedNextWords(next, emoji)",
 )
 edit(
     service,
@@ -1909,39 +1913,39 @@ edit(
 NEXT_WORD_LOCALES = {
     "values": {
         "next_word": "Next-word suggestions",
-        "next_word_note": "When no word is being typed, the strip offers likely next words from fixed lists for the typing language. With learning on, this phone's learned pairs come first.",
+        "next_word_note": "When no word is being typed, the strip offers likely next words from fixed lists for the typing language. With learning on, suggestions learned on this phone come first.",
     },
     "values-es": {
         "next_word": "Sugerencias de palabra siguiente",
-        "next_word_note": "Sin palabra en curso, la franja ofrece palabras siguientes probables de listas fijas del idioma. Con el aprendizaje encendido, primero van las parejas aprendidas en este móvil.",
+        "next_word_note": "Sin palabra en curso, la franja ofrece palabras siguientes probables de listas fijas del idioma. Con el aprendizaje encendido, primero van las sugerencias aprendidas en este móvil.",
     },
     "values-hu": {
         "next_word": "Következő szó javaslatai",
-        "next_word_note": "Ha nem írsz éppen szót, a sáv a nyelv rögzített listáiból ajánl valószínű következő szavakat. Bekapcsolt tanulás mellett az ezen a telefonon tanult párok jönnek először.",
+        "next_word_note": "Ha nem írsz éppen szót, a sáv a nyelv rögzített listáiból ajánl valószínű következő szavakat. Bekapcsolt tanulás mellett az ezen a telefonon tanult javaslatok jönnek először.",
     },
     "values-de": {
         "next_word": "Vorschläge für das nächste Wort",
-        "next_word_note": "Ohne laufendes Wort bietet die Leiste wahrscheinliche nächste Wörter aus festen Listen der Sprache. Mit eingeschaltetem Lernen kommen die auf diesem Telefon gelernten Paare zuerst.",
+        "next_word_note": "Ohne laufendes Wort bietet die Leiste wahrscheinliche nächste Wörter aus festen Listen der Sprache. Mit eingeschaltetem Lernen kommen die auf diesem Telefon gelernten Vorschläge zuerst.",
     },
     "values-fr": {
         "next_word": "Suggestions du mot suivant",
-        "next_word_note": "Sans mot en cours, la barre propose des mots suivants probables issus de listes fixes de la langue. Avec l’apprentissage activé, les paires apprises sur ce téléphone passent d’abord.",
+        "next_word_note": "Sans mot en cours, la barre propose des mots suivants probables issus de listes fixes de la langue. Avec l’apprentissage activé, les suggestions apprises sur ce téléphone passent d’abord.",
     },
     "values-it": {
         "next_word": "Suggerimenti per la parola successiva",
-        "next_word_note": "Senza una parola in corso, la barra propone parole successive probabili da liste fisse della lingua. Con l’apprendimento attivo, le coppie imparate su questo telefono vengono prima.",
+        "next_word_note": "Senza una parola in corso, la barra propone parole successive probabili da liste fisse della lingua. Con l’apprendimento attivo, i suggerimenti imparati su questo telefono vengono prima.",
     },
     "values-pt-rBR": {
         "next_word": "Sugestões da próxima palavra",
-        "next_word_note": "Sem uma palavra em curso, a barra oferece próximas palavras prováveis de listas fixas do idioma. Com a aprendizagem ligada, os pares aprendidos neste telemóvel vêm primeiro.",
+        "next_word_note": "Sem uma palavra em curso, a barra oferece próximas palavras prováveis de listas fixas do idioma. Com a aprendizagem ligada, as sugestões aprendidas neste telemóvel vêm primeiro.",
     },
     "values-pl": {
         "next_word": "Podpowiedzi następnego słowa",
-        "next_word_note": "Gdy nie wpisujesz słowa, pasek proponuje prawdopodobne następne słowa ze stałych list języka. Przy włączonym uczeniu pary nauczone na tym telefonie są pierwsze.",
+        "next_word_note": "Gdy nie wpisujesz słowa, pasek proponuje prawdopodobne następne słowa ze stałych list języka. Przy włączonym uczeniu podpowiedzi nauczone na tym telefonie są pierwsze.",
     },
     "values-nl": {
         "next_word": "Suggesties voor het volgende woord",
-        "next_word_note": "Zonder lopend woord biedt de balk waarschijnlijke volgende woorden uit vaste lijsten van de taal. Met leren aan komen de op deze telefoon geleerde paren eerst.",
+        "next_word_note": "Zonder lopend woord biedt de balk waarschijnlijke volgende woorden uit vaste lijsten van de taal. Met leren aan komen de op deze telefoon geleerde suggesties eerst.",
     },
 }
 
@@ -1974,6 +1978,9 @@ for folder, values in NEXT_WORD_LOCALES.items():
 LEARNED_WORDS_JAVA = r'''// SPDX-License-Identifier: GPL-3.0-only
 package hu.keyboard.proof;
 
+import android.text.InputType;
+import android.view.inputmethod.EditorInfo;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -1982,56 +1989,126 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Fork change 4: on-device learning for next-word suggestions. Counts how
- * often a word follows another (or starts a sentence) per typing language.
- * The counts live only in this phone's private app storage: nothing is sent
- * anywhere or synced, so each phone learns its own and a new phone starts
- * from zero. The service decides which fields may teach or show learned
- * words; this class only validates plain letter words and keeps the store
- * bounded, pruning the least used pairs.
+ * Fork changes 4 and 8: on-device learning for suggestions. Counts word pairs,
+ * two-word contexts and repeated personal words per typing language, with
+ * recent use, tapped proposals and repeatedly ignored proposals weighing into
+ * the ranking. The counts live only in this phone's private app storage:
+ * nothing is sent anywhere or synced, so each phone learns its own and a new
+ * phone starts from zero. The service decides which fields may teach or show
+ * learned words; this class also carries that field decision so it can be
+ * tested, validates plain letter words and keeps every store bounded.
  */
 final class LearnedWords {
   static final int MAX_PAIRS = 3000;
-  private static final int PRUNE_TO = 2400;
-  private static final int MAX_PER_PREVIOUS = 20;
+  static final int MAX_TRIGRAMS = 3000;
+  static final int MAX_WORDS = 1500;
+  private static final int PRUNE_PAIRS_TO = 2400;
+  private static final int PRUNE_TRIGRAMS_TO = 2400;
+  private static final int PRUNE_WORDS_TO = 1200;
+  private static final int MAX_PER_PAIR_CONTEXT = 20;
+  private static final int MAX_PER_TRIGRAM_CONTEXT = 12;
   private static final int MAX_COUNT = 999;
+  private static final int MAX_TAPS = 99;
+  private static final int MAX_IGNORES = 99;
   private static final int MAX_WORD = 24;
+  private static final double HALF_LIFE_DAYS = 45.0;
+  private static final double STRONG_SCORE = 1.15;
 
-  // Key: language + '\t' + previous ("" = sentence start) + '\t' + next.
-  private final Map<String, Integer> counts = new HashMap<>();
+  private static final class Entry {
+    int count;
+    int lastDay;
+    int taps;
+    int ignores;
+    String display;
+  }
+
+  private static final class Scored {
+    final String word;
+    final double score;
+    final int ignores;
+
+    Scored(String word, double score, int ignores) {
+      this.word = word;
+      this.score = score;
+      this.ignores = ignores;
+    }
+  }
+
+  // Pair key: language + '\t' + previous ("" = sentence start) + '\t' + next.
+  // Trigram key: language + '\t' + previousTwo + '\t' + previous + '\t' + next.
+  // Word key: language + '\t' + word.
+  private final Map<String, Entry> pairs = new HashMap<>();
+  private final Map<String, Entry> trigrams = new HashMap<>();
+  private final Map<String, Entry> words = new HashMap<>();
 
   int size() {
-    return counts.size();
+    return pairs.size() + trigrams.size() + words.size();
   }
 
   void clear() {
-    counts.clear();
+    pairs.clear();
+    trigrams.clear();
+    words.clear();
   }
 
-  /** Counts one pair; returns true when the store changed. */
-  boolean learn(String language, String previous, String next) {
+  /**
+   * Hard field gate for learning and learned words: ordinary text only.
+   * Passwords, private or no-personalized-learning fields (Muse), email, URL,
+   * numeric, name/address and no-suggestions fields are all out.
+   */
+  static boolean allowedField(int inputType, int imeOptions) {
+    if ((imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return false;
+    if ((inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+        || (inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
+    int variation = inputType & InputType.TYPE_MASK_VARIATION;
+    return variation != InputType.TYPE_TEXT_VARIATION_PASSWORD
+        && variation != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        && variation != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+        && variation != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        && variation != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        && variation != InputType.TYPE_TEXT_VARIATION_URI
+        && variation != InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+        && variation != InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS;
+  }
+
+  /**
+   * Counts one finished word with its two-word context. {@code previousTwo}
+   * null means the word before {@code previous} is unknown, so only the pair
+   * is counted; {@code previous} null means only the personal word is counted.
+   * Empty strings mark a sentence start. Returns true when the store changed.
+   */
+  boolean learnContext(
+      String language, String previousTwo, String previous, String next, int day) {
     String word = normalize(next);
-    String before = previous == null || previous.isEmpty() ? "" : normalize(previous);
-    if (language == null || language.isEmpty() || word == null || before == null) return false;
-    String key = language + "\t" + before + "\t" + word;
-    Integer old = counts.get(key);
-    if (old == null) {
-      prunePrevious(language, before);
-      counts.put(key, 1);
-      prune();
-    } else if (old < MAX_COUNT) counts.put(key, old + 1);
-    else return false;
-    return true;
+    if (language == null || language.isEmpty() || word == null) return false;
+    boolean changed = learnWord(language, word, displayCandidate(next, previous), day);
+    if (previous == null) return changed;
+    String before = normalizeOrEmpty(previous);
+    if (before == null) return changed;
+    String pairPrefix = language + "\t" + before + "\t";
+    changed |= increment(pairs, pairPrefix + word, day, pairPrefix, MAX_PER_PAIR_CONTEXT);
+    if (previousTwo != null) {
+      String beforeTwo = normalizeOrEmpty(previousTwo);
+      if (beforeTwo != null) {
+        String trigramPrefix = language + "\t" + beforeTwo + "\t" + before + "\t";
+        changed |=
+            increment(
+                trigrams, trigramPrefix + word, day, trigramPrefix, MAX_PER_TRIGRAM_CONTEXT);
+      }
+    }
+    pruneAll();
+    return changed;
   }
 
-  /** Counts the word pairs of a dictated or pasted-by-typing text, capped. */
-  boolean learnText(String language, String text) {
+  /** Counts the words of a dictated text, capped, skipping code-like tokens. */
+  boolean learnText(String language, String text, int day) {
     if (text == null) return false;
     boolean changed = false;
+    String previousTwo = "";
     String previous = "";
-    int pairs = 0;
+    int learned = 0;
     int i = 0;
-    while (i < text.length() && pairs < 60) {
+    while (i < text.length() && learned < 60) {
       int cp = text.codePointAt(i);
       if (Character.isLetter(cp)) {
         int start = i;
@@ -2040,14 +2117,24 @@ final class LearnedWords {
           if (!Character.isLetter(c) && c != '\'' && c != '’' && c != '-') break;
           i += Character.charCount(c);
         }
-        String word = normalize(text.substring(start, i));
-        if (word != null) {
-          changed |= learn(language, previous, word);
-          previous = word;
-          pairs++;
+        boolean glued =
+            (start > 0 && isCodeGlue(text.charAt(start - 1)))
+                || (i < text.length() && isCodeGlue(text.charAt(i)));
+        String raw = text.substring(start, i);
+        if (glued || normalize(raw) == null) {
+          previousTwo = null;
+          previous = null;
+          continue;
         }
+        changed |= learnContext(language, previousTwo, previous, raw, day);
+        previousTwo = previous;
+        previous = normalize(raw);
+        learned++;
       } else {
-        if (cp == '.' || cp == '!' || cp == '?' || cp == '…' || cp == '\n') previous = "";
+        if (isSentenceEnd((char) cp)) {
+          previousTwo = "";
+          previous = "";
+        }
         i += Character.charCount(cp);
       }
     }
@@ -2055,32 +2142,285 @@ final class LearnedWords {
   }
 
   /**
-   * Three proposals: learned pairs seen at least twice first, then the fixed
-   * list, then pairs seen once fill any gap, so one typo does not jump ahead.
+   * Three proposals. Strong two-word contexts first, then strong pairs, then
+   * the fixed list (with repeatedly ignored words pushed to its end), then
+   * weaker learned words fill any gap, so one typo does not jump ahead.
    */
-  List<String> suggest(String language, String previous, boolean capitalize, List<String> fixed) {
-    String before = previous == null || previous.isEmpty() ? "" : normalize(previous);
-    List<Map.Entry<String, Integer>> learned = new ArrayList<>();
+  List<String> suggest(
+      String language,
+      String previousTwo,
+      String previous,
+      boolean capitalize,
+      List<String> fixed,
+      int day) {
+    String before = previous == null ? null : normalizeOrEmpty(previous);
+    String beforeTwo = previousTwo == null ? null : normalizeOrEmpty(previousTwo);
+    List<Scored> strongTrigrams = new ArrayList<>();
+    List<Scored> weakTrigrams = new ArrayList<>();
+    List<Scored> strongPairs = new ArrayList<>();
+    List<Scored> weakPairs = new ArrayList<>();
+    Map<String, Scored> learnedByWord = new HashMap<>();
     if (language != null && before != null) {
-      String prefix = language + "\t" + before + "\t";
-      for (Map.Entry<String, Integer> entry : counts.entrySet())
-        if (entry.getKey().startsWith(prefix)) learned.add(entry);
-      learned.sort(
-          Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
-              .reversed()
-              .thenComparing(e -> e.getKey()));
+      if (beforeTwo != null)
+        collect(
+            trigrams,
+            language + "\t" + beforeTwo + "\t" + before + "\t",
+            true,
+            day,
+            strongTrigrams,
+            weakTrigrams,
+            learnedByWord);
+      collect(
+          pairs,
+          language + "\t" + before + "\t",
+          false,
+          day,
+          strongPairs,
+          weakPairs,
+          learnedByWord);
     }
+    Comparator<Scored> byScore =
+        Comparator.<Scored>comparingDouble(s -> s.score).reversed().thenComparing(s -> s.word);
+    strongTrigrams.sort(byScore);
+    weakTrigrams.sort(byScore);
+    strongPairs.sort(byScore);
+    weakPairs.sort(byScore);
+
     List<String> result = new ArrayList<>();
-    for (Map.Entry<String, Integer> entry : learned)
-      if (entry.getValue() >= 2) add(result, wordOf(entry.getKey()), capitalize);
-    if (fixed != null) for (String word : fixed) add(result, word, false);
-    for (Map.Entry<String, Integer> entry : learned)
-      if (entry.getValue() < 2) add(result, wordOf(entry.getKey()), capitalize);
+    for (Scored scored : strongTrigrams) add(result, scored.word, capitalize);
+    for (Scored scored : strongPairs) add(result, scored.word, capitalize);
+    if (fixed != null) {
+      List<String> demoted = new ArrayList<>();
+      for (String word : fixed) {
+        Scored learned = learnedByWord.get(normalize(word));
+        if (learned != null && learned.ignores >= 3 && learned.score < STRONG_SCORE)
+          demoted.add(word);
+        else add(result, word, false);
+      }
+      for (String word : demoted) add(result, word, false);
+    }
+    for (Scored scored : weakTrigrams) add(result, scored.word, capitalize);
+    for (Scored scored : weakPairs) add(result, scored.word, capitalize);
     return result;
   }
 
-  private static String wordOf(String key) {
-    return key.substring(key.lastIndexOf('\t') + 1);
+  private static void collect(
+      Map<String, Entry> map,
+      String prefix,
+      boolean trigram,
+      int day,
+      List<Scored> strong,
+      List<Scored> weak,
+      Map<String, Scored> byWord) {
+    for (Map.Entry<String, Entry> entry : map.entrySet()) {
+      if (!entry.getKey().startsWith(prefix)) continue;
+      String word = entry.getKey().substring(prefix.length());
+      double score = score(entry.getValue(), day) * (trigram ? 1.35 : 1.0);
+      Scored scored = new Scored(word, score, entry.getValue().ignores);
+      if (entry.getValue().count >= 2 && score >= STRONG_SCORE) strong.add(scored);
+      else weak.add(scored);
+      Scored old = byWord.get(word);
+      if (old == null || score > old.score) byWord.put(word, scored);
+    }
+  }
+
+  /**
+   * Personal completions for the word being typed: repeated words and names
+   * from this phone only, accent-insensitive, best first. Never an
+   * autocorrection; the service only offers them in the strip.
+   */
+  List<String> completions(String language, String typed, int day) {
+    String prefix = normalize(typed);
+    if (language == null || prefix == null || prefix.codePointCount(0, prefix.length()) < 2)
+      return List.of();
+    String foldedPrefix = fold(prefix);
+    List<Scored> matches = new ArrayList<>();
+    Map<String, String> displays = new HashMap<>();
+    String languagePrefix = language + "\t";
+    for (Map.Entry<String, Entry> entry : words.entrySet()) {
+      if (!entry.getKey().startsWith(languagePrefix)) continue;
+      Entry value = entry.getValue();
+      if (value.count < 3 && !(value.count >= 2 && value.taps > 0)) continue;
+      String word = entry.getKey().substring(languagePrefix.length());
+      if (word.equals(prefix) || !fold(word).startsWith(foldedPrefix)) continue;
+      String display = value.display == null ? word : value.display;
+      displays.put(word, matchCase(typed, display));
+      matches.add(new Scored(word, score(value, day), value.ignores));
+    }
+    matches.sort(
+        Comparator.<Scored>comparingDouble(s -> s.score).reversed().thenComparing(s -> s.word));
+    List<String> result = new ArrayList<>();
+    for (Scored scored : matches) {
+      if (result.size() >= 3) break;
+      result.add(displays.get(scored.word));
+    }
+    return result;
+  }
+
+  /** A tapped next-word proposal: it rises, and its ignores are forgiven. */
+  boolean tap(String language, String previousTwo, String previous, String word, int day) {
+    String next = normalize(word);
+    if (language == null || next == null || previous == null) return false;
+    String before = normalizeOrEmpty(previous);
+    if (before == null) return false;
+    boolean changed = tapEntry(pairs.get(language + "\t" + before + "\t" + next), day);
+    if (previousTwo != null) {
+      String beforeTwo = normalizeOrEmpty(previousTwo);
+      if (beforeTwo != null)
+        changed |=
+            tapEntry(trigrams.get(language + "\t" + beforeTwo + "\t" + before + "\t" + next), day);
+    }
+    changed |= tapWord(language, next, day);
+    return changed;
+  }
+
+  /** A tapped completion of a personal word. */
+  boolean tapWord(String language, String word, int day) {
+    String next = normalize(word);
+    if (language == null || next == null) return false;
+    return tapEntry(words.get(language + "\t" + next), day);
+  }
+
+  private static boolean tapEntry(Entry entry, int day) {
+    if (entry == null) return false;
+    boolean changed = false;
+    if (entry.taps < MAX_TAPS) {
+      entry.taps++;
+      changed = true;
+    }
+    if (entry.ignores > 0) {
+      entry.ignores = 0;
+      changed = true;
+    }
+    if (day > entry.lastDay) {
+      entry.lastDay = day;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /**
+   * A shown proposal the user passed over by finishing a different word. Only
+   * learned entries are lowered, gradually: one pass changes little, repeated
+   * passes push the word behind the fixed list without deleting it.
+   */
+  boolean ignore(String language, String previousTwo, String previous, String word, int day) {
+    String next = normalize(word);
+    if (language == null || next == null || previous == null) return false;
+    String before = normalizeOrEmpty(previous);
+    if (before == null) return false;
+    boolean changed = ignoreEntry(pairs.get(language + "\t" + before + "\t" + next), day);
+    if (previousTwo != null) {
+      String beforeTwo = normalizeOrEmpty(previousTwo);
+      if (beforeTwo != null)
+        changed |=
+            ignoreEntry(
+                trigrams.get(language + "\t" + beforeTwo + "\t" + before + "\t" + next), day);
+    }
+    return changed;
+  }
+
+  private static boolean ignoreEntry(Entry entry, int day) {
+    if (entry == null || entry.count == 0) return false;
+    boolean changed = false;
+    if (entry.ignores < MAX_IGNORES) {
+      entry.ignores++;
+      changed = true;
+    }
+    if (day > entry.lastDay) {
+      entry.lastDay = day;
+      changed = true;
+    }
+    return changed;
+  }
+
+  private static double score(Entry entry, int day) {
+    double recency;
+    if (entry.lastDay <= 0) recency = 0.7; // Migrated counts: neither fresh nor ancient.
+    else {
+      int age = Math.max(0, day - entry.lastDay);
+      recency = Math.max(0.2, Math.pow(0.5, age / HALF_LIFE_DAYS));
+    }
+    double taps = 1.0 + Math.min(entry.taps, 8) * 0.6;
+    double ignores = 1.0 + Math.min(entry.ignores, 16) * 0.22;
+    return entry.count * recency * taps / ignores;
+  }
+
+  private boolean learnWord(String language, String word, String display, int day) {
+    String key = language + "\t" + word;
+    Entry entry = words.get(key);
+    boolean changed = false;
+    if (entry == null) {
+      entry = new Entry();
+      entry.display = display;
+      words.put(key, entry);
+      changed = true;
+    }
+    if (entry.count < MAX_COUNT) {
+      entry.count++;
+      changed = true;
+    }
+    if (entry.ignores > 0) {
+      entry.ignores = Math.max(0, entry.ignores - 2);
+      changed = true;
+    }
+    if (day > entry.lastDay) {
+      entry.lastDay = day;
+      changed = true;
+    }
+    if (display != null && !display.equals(word) && !display.equals(entry.display)) {
+      entry.display = display;
+      changed = true;
+    } else if (entry.display == null) {
+      entry.display = word;
+      changed = true;
+    }
+    pruneAll();
+    return changed;
+  }
+
+  /** Keeps a name's capitals ("Jonás" mid-sentence), not sentence-start case. */
+  private static String displayCandidate(String raw, String previous) {
+    String word = normalize(raw);
+    if (word == null || raw == null) return word;
+    String value = raw.strip();
+    while (!value.isEmpty() && "'’-".indexOf(value.charAt(0)) >= 0) value = value.substring(1);
+    while (!value.isEmpty() && "'’-".indexOf(value.charAt(value.length() - 1)) >= 0)
+      value = value.substring(0, value.length() - 1);
+    if (!word.equals(normalize(value))) return word;
+    boolean upperFirst = Character.isUpperCase(value.codePointAt(0));
+    boolean upperLater =
+        value.codePoints().skip(1).anyMatch(Character::isUpperCase);
+    if (!upperFirst && !upperLater) return word;
+    if (previous == null || previous.isEmpty()) return upperLater ? value : word;
+    if (value.equals(value.toUpperCase(Locale.ROOT)) && value.length() > 1)
+      return capitalize(word);
+    return value;
+  }
+
+  private static boolean increment(
+      Map<String, Entry> map, String key, int day, String prefix, int maxPerContext) {
+    Entry entry = map.get(key);
+    boolean changed = false;
+    if (entry == null) {
+      pruneContext(map, prefix, maxPerContext);
+      entry = new Entry();
+      map.put(key, entry);
+      changed = true;
+    }
+    if (entry.count < MAX_COUNT) {
+      entry.count++;
+      changed = true;
+    }
+    if (entry.ignores > 0) {
+      entry.ignores = Math.max(0, entry.ignores - 2);
+      changed = true;
+    }
+    if (day > entry.lastDay) {
+      entry.lastDay = day;
+      changed = true;
+    }
+    return changed;
   }
 
   private static void add(List<String> result, String word, boolean capitalize) {
@@ -2093,6 +2433,17 @@ final class LearnedWords {
     if (word.isEmpty() || Character.isUpperCase(word.codePointAt(0))) return word;
     int first = word.offsetByCodePoints(0, 1);
     return word.substring(0, first).toUpperCase(Locale.ROOT) + word.substring(first);
+  }
+
+  private static String matchCase(String typed, String display) {
+    if (typed == null || typed.isEmpty() || display == null || display.isEmpty()) return display;
+    if (typed.length() > 1 && typed.equals(typed.toUpperCase(Locale.ROOT)))
+      return display.toUpperCase(Locale.ROOT);
+    return Character.isUpperCase(typed.codePointAt(0)) ? capitalize(display) : display;
+  }
+
+  private static String fold(String word) {
+    return Normalizer.normalize(word, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
   }
 
   /** Plain letter words only: no digits, codes, addresses or long tokens. */
@@ -2114,12 +2465,51 @@ final class LearnedWords {
     return letter ? value : null;
   }
 
+  private static String normalizeOrEmpty(String word) {
+    return word == null || word.isEmpty() ? "" : normalize(word);
+  }
+
   /**
-   * The last finished pair in the text before the cursor as {previous, next},
-   * with previous "" at a sentence start, or null when there is no clean pair
-   * (mid-code, address-like text, or a separator that was already counted).
+   * The two finished words before the cursor as {previousTwo, previous}, for
+   * proposals: {"", ""} at a sentence start, previousTwo null when the word
+   * before previous is unknown, or null mid-word, after a number or in
+   * code-like text, where learned words must not show.
    */
-  static String[] lastPair(String before) {
+  static String[] contextWords(String before) {
+    if (before == null || before.isEmpty()) return new String[] {"", ""};
+    int end = before.length();
+    boolean separated = false;
+    while (end > 0) {
+      char c = before.charAt(end - 1);
+      if (c == '\n') return new String[] {"", ""};
+      if (c != ' ' && c != '\t') break;
+      separated = true;
+      end--;
+    }
+    if (end == 0) return new String[] {"", ""};
+    char last = before.charAt(end - 1);
+    if (Character.isDigit(last)) return null;
+    if (isSentenceEnd(last) || isOpening(last)) return new String[] {"", ""};
+    if (Character.isLetter(last) && !separated) return null;
+    if (last == '-' || last == '\'' || last == '’') return null;
+    while (end > 0 && ",;:)]}\u00bb\"".indexOf(before.charAt(end - 1)) >= 0) end--;
+    if (end == 0) return new String[] {"", ""};
+    if (!Character.isLetter(before.charAt(end - 1))) return null;
+    int start = wordStart(before, end);
+    if (start >= end || gluedToCode(before, start)) return null;
+    String previous = normalize(before.substring(start, end));
+    if (previous == null) return null;
+    return new String[] {scanBeforeWord(before, start), previous};
+  }
+
+  /**
+   * The last finished triple in the text before the cursor as
+   * {previousTwo, previous, next}, with empty strings at a sentence start,
+   * previousTwo or previous null when unknown, next in its typed case, or
+   * null when there is no clean word (mid-code, address-like text, or a
+   * separator that was already counted).
+   */
+  static String[] lastWords(String before) {
     if (before == null || before.isEmpty()) return null;
     int end = before.length();
     int spaces = 0;
@@ -2139,30 +2529,61 @@ final class LearnedWords {
     if (!Character.isLetter(last)) return null;
     int nextStart = wordStart(before, end);
     if (nextStart >= end || gluedToCode(before, nextStart)) return null;
-    String next = normalize(before.substring(nextStart, end));
-    if (next == null) return null;
-    int prevEnd = nextStart;
-    while (prevEnd > 0 && (before.charAt(prevEnd - 1) == ' ' || before.charAt(prevEnd - 1) == '\t'))
-      prevEnd--;
-    if (prevEnd == 0) return new String[] {"", next};
-    char beforePrev = before.charAt(prevEnd - 1);
-    if (isSentenceEnd(beforePrev) || beforePrev == '¿' || beforePrev == '¡'
-        || beforePrev == '"' || beforePrev == '«' || beforePrev == '(')
-      return new String[] {"", next};
-    if (beforePrev == ',' || beforePrev == ';' || beforePrev == ':') {
-      prevEnd--;
-      while (prevEnd > 0 && (before.charAt(prevEnd - 1) == ' ' || before.charAt(prevEnd - 1) == '\t'))
-        prevEnd--;
-      if (prevEnd == 0) return new String[] {"", next};
-      beforePrev = before.charAt(prevEnd - 1);
-      if (isSentenceEnd(beforePrev)) return new String[] {"", next};
+    String next = before.substring(nextStart, end);
+    if (normalize(next) == null) return null;
+    String[] context = previousContext(before, nextStart);
+    if (context == null) return null;
+    return new String[] {context[0], context[1], next};
+  }
+
+  /** The last finished pair as {previous, next}, or null; see lastWords. */
+  static String[] lastPair(String before) {
+    String[] words = lastWords(before);
+    if (words == null || words[1] == null) return null;
+    return new String[] {words[1], normalize(words[2])};
+  }
+
+  /** Context before a finished word: {previousTwo, previous}, or null if code-like. */
+  private static String[] previousContext(String text, int wordStart) {
+    int i = wordStart;
+    while (i > 0 && (text.charAt(i - 1) == ' ' || text.charAt(i - 1) == '\t')) i--;
+    if (i == 0) return new String[] {"", ""};
+    char c = text.charAt(i - 1);
+    if (isSentenceEnd(c) || isOpening(c)) return new String[] {"", ""};
+    if (c == ',' || c == ';' || c == ':') {
+      i--;
+      while (i > 0 && (text.charAt(i - 1) == ' ' || text.charAt(i - 1) == '\t')) i--;
+      if (i == 0) return new String[] {"", ""};
+      c = text.charAt(i - 1);
+      if (isSentenceEnd(c) || isOpening(c)) return new String[] {"", ""};
     }
-    if (Character.isDigit(beforePrev) || beforePrev == '@' || beforePrev == '_') return null;
-    if (!Character.isLetter(beforePrev)) return new String[] {"", next};
-    int prevStart = wordStart(before, prevEnd);
-    if (prevStart >= prevEnd || gluedToCode(before, prevStart)) return null;
-    String previous = normalize(before.substring(prevStart, prevEnd));
-    return previous == null ? null : new String[] {previous, next};
+    if (isCodeGlue(c)) return null;
+    if (!Character.isLetter(c)) return new String[] {null, null};
+    int start = wordStart(text, i);
+    if (start >= i || gluedToCode(text, start)) return null;
+    String previous = normalize(text.substring(start, i));
+    if (previous == null) return null;
+    return new String[] {scanBeforeWord(text, start), previous};
+  }
+
+  /** The word before the word starting at {@code start}: "", null if unknown, or the word. */
+  private static String scanBeforeWord(String text, int start) {
+    int i = start;
+    while (i > 0 && (text.charAt(i - 1) == ' ' || text.charAt(i - 1) == '\t')) i--;
+    if (i == 0) return "";
+    char c = text.charAt(i - 1);
+    if (isSentenceEnd(c) || isOpening(c)) return "";
+    if (c == ',' || c == ';' || c == ':') {
+      i--;
+      while (i > 0 && (text.charAt(i - 1) == ' ' || text.charAt(i - 1) == '\t')) i--;
+      if (i == 0) return "";
+      c = text.charAt(i - 1);
+      if (isSentenceEnd(c) || isOpening(c)) return "";
+    }
+    if (!Character.isLetter(c) || isCodeGlue(c)) return null;
+    int wordStart = wordStart(text, i);
+    if (wordStart >= i || gluedToCode(text, wordStart)) return null;
+    return normalize(text.substring(wordStart, i));
   }
 
   private static boolean isBoundary(char c) {
@@ -2173,11 +2594,17 @@ final class LearnedWords {
     return c == '.' || c == '!' || c == '?' || c == '…' || c == '\n';
   }
 
+  private static boolean isOpening(char c) {
+    return c == '¿' || c == '¡' || c == '"' || c == '«' || c == '(';
+  }
+
+  private static boolean isCodeGlue(char c) {
+    return Character.isDigit(c) || c == '@' || c == '_';
+  }
+
   /** A word glued to a digit, @ or _ is part of a code or address, not prose. */
   private static boolean gluedToCode(String text, int start) {
-    if (start == 0) return false;
-    char before = text.charAt(start - 1);
-    return Character.isDigit(before) || before == '@' || before == '_';
+    return start > 0 && isCodeGlue(text.charAt(start - 1));
   }
 
   private static int wordStart(String text, int end) {
@@ -2192,56 +2619,138 @@ final class LearnedWords {
     return start;
   }
 
-  private void prunePrevious(String language, String previous) {
-    String prefix = language + "\t" + previous + "\t";
-    List<Map.Entry<String, Integer>> mine = new ArrayList<>();
-    for (Map.Entry<String, Integer> entry : counts.entrySet())
+  private static void pruneContext(Map<String, Entry> map, String prefix, int maxPerContext) {
+    List<Map.Entry<String, Entry>> mine = new ArrayList<>();
+    for (Map.Entry<String, Entry> entry : map.entrySet())
       if (entry.getKey().startsWith(prefix)) mine.add(entry);
-    if (mine.size() < MAX_PER_PREVIOUS) return;
-    mine.sort(
-        Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
-            .thenComparing(e -> e.getKey()));
-    for (int i = 0; i <= mine.size() - MAX_PER_PREVIOUS; i++) counts.remove(mine.get(i).getKey());
+    if (mine.size() < maxPerContext) return;
+    mine.sort(weakestFirst());
+    for (int i = 0; i <= mine.size() - maxPerContext; i++) map.remove(mine.get(i).getKey());
   }
 
-  private void prune() {
-    if (counts.size() <= MAX_PAIRS) return;
-    List<Map.Entry<String, Integer>> all = new ArrayList<>(counts.entrySet());
-    all.sort(
-        Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
-            .thenComparing(e -> e.getKey()));
-    for (int i = 0; i < all.size() - PRUNE_TO; i++) counts.remove(all.get(i).getKey());
+  private void pruneAll() {
+    pruneMap(pairs, MAX_PAIRS, PRUNE_PAIRS_TO);
+    pruneMap(trigrams, MAX_TRIGRAMS, PRUNE_TRIGRAMS_TO);
+    pruneMap(words, MAX_WORDS, PRUNE_WORDS_TO);
+  }
+
+  private static void pruneMap(Map<String, Entry> map, int max, int pruneTo) {
+    if (map.size() <= max) return;
+    List<Map.Entry<String, Entry>> all = new ArrayList<>(map.entrySet());
+    all.sort(weakestFirst());
+    for (int i = 0; i < all.size() - pruneTo; i++) map.remove(all.get(i).getKey());
+  }
+
+  private static Comparator<Map.Entry<String, Entry>> weakestFirst() {
+    return Comparator.<Map.Entry<String, Entry>>comparingInt(e -> e.getValue().count)
+        .thenComparingInt(e -> e.getValue().lastDay)
+        .thenComparing(Map.Entry::getKey);
   }
 
   String serialize() {
     StringBuilder out = new StringBuilder();
-    List<String> keys = new ArrayList<>(counts.keySet());
-    keys.sort(null);
-    for (String key : keys) out.append(key).append('\t').append(counts.get(key)).append('\n');
+    appendLines(out, "P", pairs, false);
+    appendLines(out, "T", trigrams, false);
+    appendLines(out, "W", words, true);
     return out.toString();
   }
 
+  private static void appendLines(
+      StringBuilder out, String kind, Map<String, Entry> map, boolean withDisplay) {
+    List<String> keys = new ArrayList<>(map.keySet());
+    keys.sort(null);
+    for (String key : keys) {
+      Entry entry = map.get(key);
+      out.append(kind).append('\t').append(key).append('\t');
+      if (withDisplay) {
+        String word = key.substring(key.lastIndexOf('\t') + 1);
+        out.append(entry.display == null ? word : entry.display).append('\t');
+      }
+      out.append(entry.count)
+          .append('\t')
+          .append(entry.lastDay)
+          .append('\t')
+          .append(entry.taps)
+          .append('\t')
+          .append(entry.ignores)
+          .append('\n');
+    }
+  }
+
+  /**
+   * Reads the current format and migrates the change-4 pair format
+   * (language, previous, next, count) without losing it: pairs keep their
+   * counts and repeated next words become personal words.
+   */
   static LearnedWords parse(String stored) {
     LearnedWords learned = new LearnedWords();
     if (stored == null) return learned;
+    Map<String, Integer> migratedWords = new HashMap<>();
     for (String line : stored.split("\n")) {
       String[] fields = line.split("\t", -1);
-      if (fields.length != 4) continue;
-      String next = normalize(fields[2]);
-      String previous = fields[1].isEmpty() ? "" : normalize(fields[1]);
-      if (fields[0].isEmpty() || next == null || previous == null) continue;
       try {
-        int count = Integer.parseInt(fields[3]);
-        if (count > 0)
-          learned.counts.put(
-              fields[0] + "\t" + previous + "\t" + next, Math.min(count, MAX_COUNT));
+        if (fields.length == 4 && !"P".equals(fields[0]) && !"T".equals(fields[0])
+            && !"W".equals(fields[0])) {
+          String next = normalize(fields[2]);
+          String previous = fields[1].isEmpty() ? "" : normalize(fields[1]);
+          int count = Integer.parseInt(fields[3]);
+          if (fields[0].isEmpty() || next == null || previous == null || count <= 0) continue;
+          Entry entry = new Entry();
+          entry.count = Math.min(count, MAX_COUNT);
+          learned.pairs.put(fields[0] + "\t" + previous + "\t" + next, entry);
+          migratedWords.merge(
+              fields[0] + "\t" + next, entry.count, (a, b) -> Math.min(MAX_COUNT, a + b));
+        } else if ("P".equals(fields[0]) && fields.length == 8) {
+          String next = normalize(fields[3]);
+          String previous = fields[2].isEmpty() ? "" : normalize(fields[2]);
+          if (fields[1].isEmpty() || next == null || previous == null) continue;
+          learned.pairs.put(
+              fields[1] + "\t" + previous + "\t" + next, entryFrom(fields, 4));
+        } else if ("T".equals(fields[0]) && fields.length == 9) {
+          String next = normalize(fields[4]);
+          String previous = fields[3].isEmpty() ? "" : normalize(fields[3]);
+          String previousTwo = fields[2].isEmpty() ? "" : normalize(fields[2]);
+          if (fields[1].isEmpty() || next == null || previous == null || previousTwo == null)
+            continue;
+          learned.trigrams.put(
+              fields[1] + "\t" + previousTwo + "\t" + previous + "\t" + next,
+              entryFrom(fields, 5));
+        } else if ("W".equals(fields[0]) && fields.length == 8) {
+          String word = normalize(fields[2]);
+          if (fields[1].isEmpty() || word == null || !word.equals(normalize(fields[3])))
+            continue;
+          Entry entry = entryFrom(fields, 4);
+          entry.display = fields[3];
+          learned.words.put(fields[1] + "\t" + word, entry);
+        }
       } catch (NumberFormatException ignored) {
         // A damaged line is dropped, never guessed at.
       }
     }
-    learned.prune();
+    for (Map.Entry<String, Integer> migrated : migratedWords.entrySet()) {
+      if (learned.words.containsKey(migrated.getKey())) continue;
+      Entry entry = new Entry();
+      entry.count = migrated.getValue();
+      entry.display = migrated.getKey().substring(migrated.getKey().lastIndexOf('\t') + 1);
+      learned.words.put(migrated.getKey(), entry);
+    }
+    learned.pruneAll();
     return learned;
   }
+
+  private static Entry entryFrom(String[] fields, int at) {
+    Entry entry = new Entry();
+    entry.count = clamp(Integer.parseInt(fields[at]), 0, MAX_COUNT);
+    entry.lastDay = Math.max(0, Integer.parseInt(fields[at + 1]));
+    entry.taps = clamp(Integer.parseInt(fields[at + 2]), 0, MAX_TAPS);
+    entry.ignores = clamp(Integer.parseInt(fields[at + 3]), 0, MAX_IGNORES);
+    return entry;
+  }
+
+  private static int clamp(int value, int low, int high) {
+    return Math.max(low, Math.min(high, value));
+  }
+
 }
 '''
 
@@ -2253,75 +2762,218 @@ package hu.keyboard.proof;
 
 import static org.junit.Assert.*;
 
+import android.text.InputType;
+import android.view.inputmethod.EditorInfo;
 import java.util.List;
 import org.junit.Test;
 
 public final class LearnedWordsTest {
+  private static final int DAY = 1000;
+
   @Test
   public void learnedPairsBeatFixedAfterTwice() {
     LearnedWords learned = new LearnedWords();
-    learned.learn("es", "hola", "jonás");
+    learned.learnContext("es", null, "hola", "jonás", DAY);
     assertEquals(
         List.of("qué", "buenas", "perdona"),
-        learned.suggest("es", "hola", false, List.of("qué", "buenas", "perdona")));
-    learned.learn("es", "hola", "jonás");
+        learned.suggest("es", null, "hola", false, List.of("qué", "buenas", "perdona"), DAY));
+    learned.learnContext("es", null, "hola", "jonás", DAY);
     assertEquals(
         List.of("jonás", "qué", "buenas"),
-        learned.suggest("es", "hola", false, List.of("qué", "buenas", "perdona")));
+        learned.suggest("es", null, "hola", false, List.of("qué", "buenas", "perdona"), DAY));
+  }
+
+  @Test
+  public void twoWordContextBeatsGenericPair() {
+    LearnedWords learned = new LearnedWords();
+    for (int i = 0; i < 5; i++) learned.learnContext("es", null, "gracias", "otra", DAY);
+    learned.learnContext("es", "muchas", "gracias", "por", DAY);
+    learned.learnContext("es", "muchas", "gracias", "por", DAY);
+    assertEquals(
+        "por",
+        learned
+            .suggest("es", "muchas", "gracias", false, List.of("otra", "vez", "por"), DAY)
+            .get(0));
+    // Without the first word, the generic pair still leads.
+    assertEquals(
+        "otra",
+        learned.suggest("es", null, "gracias", false, List.of("otra", "vez", "por"), DAY).get(0));
+  }
+
+  @Test
+  public void recentUseBeatsOldUse() {
+    LearnedWords learned = new LearnedWords();
+    for (int i = 0; i < 5; i++) learned.learnContext("es", null, "hola", "antes", DAY - 200);
+    learned.learnContext("es", null, "hola", "ahora", DAY);
+    learned.learnContext("es", null, "hola", "ahora", DAY);
+    assertEquals(
+        "ahora",
+        learned.suggest("es", null, "hola", false, List.of("qué", "buenas", "perdona"), DAY).get(0));
+  }
+
+  @Test
+  public void tappedProposalRises() {
+    LearnedWords learned = new LearnedWords();
+    for (int i = 0; i < 3; i++) learned.learnContext("es", null, "hola", "qué", DAY);
+    learned.learnContext("es", null, "hola", "vale", DAY);
+    learned.learnContext("es", null, "hola", "vale", DAY);
+    assertEquals(
+        "qué",
+        learned.suggest("es", null, "hola", false, List.of("qué", "buenas", "perdona"), DAY).get(0));
+    assertTrue(learned.tap("es", null, "hola", "vale", DAY));
+    assertEquals(
+        "vale",
+        learned.suggest("es", null, "hola", false, List.of("qué", "buenas", "perdona"), DAY).get(0));
+  }
+
+  @Test
+  public void ignoredProposalSinksGraduallyWithoutVanishing() {
+    LearnedWords learned = new LearnedWords();
+    learned.learnContext("es", null, "hola", "qué", DAY);
+    learned.learnContext("es", null, "hola", "qué", DAY);
+    List<String> fixed = List.of("qué", "buenas", "perdona");
+    assertTrue(learned.ignore("es", null, "hola", "qué", DAY));
+    // One pass changes little: it still leads.
+    assertEquals("qué", learned.suggest("es", null, "hola", false, fixed, DAY).get(0));
+    for (int i = 0; i < 7; i++) learned.ignore("es", null, "hola", "qué", DAY);
+    List<String> after = learned.suggest("es", null, "hola", false, fixed, DAY);
+    assertEquals("buenas", after.get(0));
+    assertTrue(after.contains("qué"));
+    // Typing it again forgives part of the ignores.
+    learned.learnContext("es", null, "hola", "qué", DAY);
+    learned.learnContext("es", null, "hola", "qué", DAY);
+    assertEquals("qué", learned.suggest("es", null, "hola", false, fixed, DAY).get(0));
+  }
+
+  @Test
+  public void repeatedPersonalWordCompletesWithItsCase() {
+    LearnedWords learned = new LearnedWords();
+    learned.learnContext("es", "hola", "soy", "Jonás", DAY);
+    learned.learnContext("es", "hola", "soy", "Jonás", DAY);
+    assertTrue(learned.completions("es", "jon", DAY).isEmpty());
+    learned.learnContext("es", "hola", "soy", "Jonás", DAY);
+    assertEquals(List.of("Jonás"), learned.completions("es", "jon", DAY));
+    assertEquals(List.of("Jonás"), learned.completions("es", "jonas", DAY));
+    assertTrue(learned.completions("es", "j", DAY).isEmpty());
+    assertTrue(learned.completions("en", "jon", DAY).isEmpty());
   }
 
   @Test
   public void sentenceStartersLearnAndCapitalize() {
     LearnedWords learned = new LearnedWords();
-    learned.learn("es", "", "buenas");
-    learned.learn("es", "", "buenas");
+    learned.learnContext("es", "", "", "buenas", DAY);
+    learned.learnContext("es", "", "", "buenas", DAY);
     assertEquals(
         List.of("Buenas", "Hola", "Vale"),
-        learned.suggest("es", "", true, List.of("Hola", "Vale", "Gracias")));
+        learned.suggest("es", "", "", true, List.of("Hola", "Vale", "Gracias"), DAY));
   }
 
   @Test
   public void languagesDoNotMix() {
     LearnedWords learned = new LearnedWords();
-    learned.learn("en", "hello", "jonas");
-    learned.learn("en", "hello", "jonas");
+    learned.learnContext("en", null, "hello", "jonas", DAY);
+    learned.learnContext("en", null, "hello", "jonas", DAY);
     assertEquals(
         List.of("qué", "buenas", "perdona"),
-        learned.suggest("es", "hello", false, List.of("qué", "buenas", "perdona")));
+        learned.suggest("es", null, "hello", false, List.of("qué", "buenas", "perdona"), DAY));
   }
 
   @Test
   public void onlyPlainWordsAreCounted() {
     LearnedWords learned = new LearnedWords();
-    assertFalse(learned.learn("es", "hola", "abc123"));
-    assertFalse(learned.learn("es", "hola", "a@b"));
-    assertFalse(learned.learn("es", "hola", "una-palabra-demasiado-larga-para-aprender"));
+    assertFalse(learned.learnContext("es", null, "hola", "abc123", DAY));
+    assertFalse(learned.learnContext("es", null, "hola", "a@b", DAY));
+    assertFalse(
+        learned.learnContext("es", null, "hola", "una-palabra-demasiado-larga-para-aprender", DAY));
     assertEquals(0, learned.size());
   }
 
   @Test
-  public void lastPairReadsProseAndRejectsCodes() {
-    assertArrayEquals(new String[] {"hola", "qué"}, LearnedWords.lastPair("Hola qué "));
-    assertArrayEquals(new String[] {"", "vale"}, LearnedWords.lastPair("Hola. Vale "));
-    assertArrayEquals(new String[] {"", "vale"}, LearnedWords.lastPair("Vale"));
-    assertNull(LearnedWords.lastPair("Hola. "));
-    assertNull(LearnedWords.lastPair("hola qué  "));
-    assertNull(LearnedWords.lastPair("código abc123 "));
-    assertNull(LearnedWords.lastPair("escribe a jonas@ejemplo "));
+  public void dictatedCodesAndAddressesTeachNothing() {
+    LearnedWords learned = new LearnedWords();
+    learned.learnText("es", "escribe a jonas@ejemplo y el código abc123 vale", DAY);
+    assertTrue(learned.completions("es", "jon", DAY).isEmpty());
+    assertTrue(learned.completions("es", "eje", DAY).isEmpty());
+    assertTrue(learned.completions("es", "abc", DAY).isEmpty());
   }
 
   @Test
-  public void storeRoundTripsAndPrunes() {
-    LearnedWords learned = new LearnedWords();
-    learned.learn("es", "hola", "qué");
-    learned.learn("es", "hola", "qué");
-    LearnedWords restored = LearnedWords.parse(learned.serialize() + "linea-rota\n");
+  public void contextReadsTwoWordsAndRejectsCodes() {
+    assertArrayEquals(new String[] {"muchas", "gracias"}, LearnedWords.contextWords("Muchas gracias "));
+    assertArrayEquals(new String[] {"", "vale"}, LearnedWords.contextWords("Hola. Vale "));
+    assertArrayEquals(new String[] {"", ""}, LearnedWords.contextWords(""));
+    assertArrayEquals(new String[] {"hola", "gracias"}, LearnedWords.contextWords("Hola, gracias "));
+    assertNull(LearnedWords.contextWords("Hola"));
+    assertNull(LearnedWords.contextWords("en 2027 "));
+    assertNull(LearnedWords.contextWords("escribe a jonas@ejemplo "));
+  }
+
+  @Test
+  public void lastWordsReadsTripleAndRejectsCodes() {
+    assertArrayEquals(
+        new String[] {"muchas", "gracias", "por"}, LearnedWords.lastWords("Muchas gracias por "));
+    assertArrayEquals(new String[] {"", "hola", "Jonás"}, LearnedWords.lastWords("Hola Jonás "));
+    assertArrayEquals(new String[] {"", "", "vale"}, LearnedWords.lastWords("Vale"));
+    assertArrayEquals(new String[] {"hola", "qué"}, LearnedWords.lastPair("Hola qué "));
+    assertNull(LearnedWords.lastWords("Hola. "));
+    assertNull(LearnedWords.lastWords("hola qué  "));
+    assertNull(LearnedWords.lastWords("código abc123 "));
+    assertNull(LearnedWords.lastWords("escribe a jonas@ejemplo "));
+  }
+
+  @Test
+  public void privateFieldsNeverLearnOrShowLearnedWords() {
+    int text = InputType.TYPE_CLASS_TEXT;
+    assertTrue(LearnedWords.allowedField(text, 0));
+    assertFalse(
+        LearnedWords.allowedField(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING));
+    assertFalse(LearnedWords.allowedField(text | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, 0));
+    assertFalse(LearnedWords.allowedField(text | InputType.TYPE_TEXT_VARIATION_PASSWORD, 0));
+    assertFalse(LearnedWords.allowedField(text | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, 0));
+    assertFalse(LearnedWords.allowedField(text | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 0));
+    assertFalse(
+        LearnedWords.allowedField(text | InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, 0));
+    assertFalse(LearnedWords.allowedField(text | InputType.TYPE_TEXT_VARIATION_URI, 0));
+    assertFalse(LearnedWords.allowedField(text | InputType.TYPE_TEXT_VARIATION_PERSON_NAME, 0));
+    assertFalse(
+        LearnedWords.allowedField(text | InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS, 0));
+    assertFalse(LearnedWords.allowedField(InputType.TYPE_CLASS_NUMBER, 0));
+    assertFalse(LearnedWords.allowedField(InputType.TYPE_CLASS_PHONE, 0));
+  }
+
+  @Test
+  public void oldPairStoreMigratesWithoutLosingCounts() {
+    LearnedWords restored = LearnedWords.parse("es\thola\tjonás\t3\nes\t\tbuenas\t2\nlinea-rota\n");
     assertEquals(
-        List.of("qué", "buenas", "perdona"),
-        restored.suggest("es", "hola", false, List.of("qué", "buenas", "perdona")));
-    for (int i = 0; i < LearnedWords.MAX_PAIRS + 50; i++)
-      learned.learn("es", "palabra" + letters(i), "siguiente");
-    assertTrue(learned.size() <= LearnedWords.MAX_PAIRS);
+        "jonás",
+        restored
+            .suggest("es", null, "hola", false, List.of("qué", "buenas", "perdona"), DAY)
+            .get(0));
+    assertEquals(List.of("jonás"), restored.completions("es", "jon", DAY));
+    String serialized = restored.serialize();
+    assertTrue(serialized.contains("P\tes\thola\tjonás\t3\t"));
+    assertTrue(serialized.contains("W\tes\tjonás\tjonás\t3\t"));
+    LearnedWords again = LearnedWords.parse(serialized);
+    assertEquals(serialized, again.serialize());
+  }
+
+  @Test
+  public void storeRoundTripsClearsAndPrunes() {
+    LearnedWords learned = new LearnedWords();
+    learned.learnContext("es", "muchas", "gracias", "por", DAY);
+    learned.learnContext("es", "muchas", "gracias", "por", DAY);
+    learned.tap("es", "muchas", "gracias", "por", DAY);
+    LearnedWords restored = LearnedWords.parse(learned.serialize() + "linea-rota\n");
+    assertEquals(learned.serialize(), restored.serialize());
+    restored.clear();
+    assertEquals(0, restored.size());
+    assertEquals("", restored.serialize());
+
+    for (int i = 0; i < LearnedWords.MAX_PAIRS + 200; i++)
+      learned.learnContext("es", "antes" + letters(i), "palabra" + letters(i), "siguiente", DAY);
+    assertTrue(
+        learned.size()
+            <= LearnedWords.MAX_PAIRS + LearnedWords.MAX_TRIGRAMS + LearnedWords.MAX_WORDS);
   }
 
   private static String letters(int value) {
@@ -2371,12 +3023,14 @@ edit(
     service,
     '      return NextWords.suggest(settings.language(), "", capitalsAtCursor());',
     '      return nextWords("", capitalsAtCursor());',
+    marker='nextWords(new String[] {"", ""}',
 )
 edit(
     service,
     """    return NextWords.suggest(
         settings.language(), previous, previous.isEmpty() && capitalsAtCursor());""",
     """    return nextWords(previous, previous.isEmpty() && capitalsAtCursor());""",
+    marker="LearnedWords.contextWords(beforeText.toString())",
 )
 edit(
     service,
@@ -2453,7 +3107,7 @@ edit(
 
   @Override
   public void pickNextWord(String value) {""",
-    marker="private List<String> nextWords(String previous",
+    marker="private List<String> nextWords(",
 )
 
 # Learning hooks: word boundaries while typing, strip picks, next-word picks,
@@ -2493,6 +3147,7 @@ edit(
     learnFromCursor();
     updateShift();
     refreshStrip();""",
+    marker="String[] tapContext",
 )
 edit(
     service,
@@ -2505,6 +3160,7 @@ edit(
       learnFromCursor();
       return;
     }""",
+    marker="learnedWords().tapWord(settings.language(), value, today())",
 )
 edit(
     service,
@@ -2530,6 +3186,7 @@ edit(
         if (learningAllowed() && learnedWords().learnText(settings.language(), value))
           saveLearned();
       }""",
+    marker="learnedWords().learnText(settings.language(), value, today())",
 )
 
 # Setting and delete row, next to the next-word toggle, on by default.
@@ -2570,74 +3227,74 @@ edit(
 LEARN_LOCALES = {
     "values": {
         "learn_words": "Learn from my typing",
-        "learn_words_note": "Counts which word you usually type after which, only on this phone, to improve next-word suggestions. Nothing is sent anywhere or synced: each phone learns on its own and a new phone starts from zero. Never learns in passwords, private or no-learning fields, email or web addresses. Turning this off stops learning and stops using what was learned, without deleting it.",
+        "learn_words_note": "Counts which words you usually type after the previous one or two, which words you repeat and which suggestions you tap or ignore, only on this phone, to improve suggestions. Recent use counts more. Nothing is sent anywhere or synced: each phone learns on its own and a new phone starts from zero. Never learns in passwords, private or no-learning fields, email or web addresses. Turning this off stops learning and stops using what was learned, without deleting it.",
         "learn_words_clear": "Delete learned words",
-        "learn_words_clear_note": "Removes the word pairs learned on this phone",
-        "learn_words_clear_message": "The word pairs learned on this phone will be deleted. Fixed suggestions stay.",
+        "learn_words_clear_note": "Removes learned words, contexts and suggestion choices on this phone",
+        "learn_words_clear_message": "The learned words, contexts and suggestion choices on this phone will be deleted. Fixed suggestions stay.",
         "learn_words_cleared": "Learned words deleted",
     },
     "values-es": {
         "learn_words": "Aprender de mi escritura",
-        "learn_words_note": "Cuenta qué palabra sueles escribir tras cuál, solo en este móvil, para mejorar las sugerencias de palabra siguiente. No se manda a ningún sitio ni se sincroniza: cada móvil aprende por su cuenta y un móvil nuevo empieza de cero. Nunca aprende en contraseñas, campos privados o sin aprendizaje, correo ni direcciones web. Apagarlo deja de aprender y de usar lo aprendido, sin borrarlo.",
+        "learn_words_note": "Cuenta qué palabras sueles escribir tras la anterior o las dos anteriores, qué palabras repites y qué sugerencias tocas o ignoras, solo en este móvil, para mejorar las sugerencias. Lo reciente cuenta más. No se manda a ningún sitio ni se sincroniza: cada móvil aprende por su cuenta y un móvil nuevo empieza de cero. Nunca aprende en contraseñas, campos privados o sin aprendizaje, correo ni direcciones web. Apagarlo deja de aprender y de usar lo aprendido, sin borrarlo.",
         "learn_words_clear": "Borrar lo aprendido",
-        "learn_words_clear_note": "Elimina las parejas de palabras aprendidas en este móvil",
-        "learn_words_clear_message": "Se borrarán las parejas de palabras aprendidas en este móvil. Las sugerencias fijas se quedan.",
+        "learn_words_clear_note": "Elimina palabras, contextos y elecciones de sugerencias aprendidos en este móvil",
+        "learn_words_clear_message": "Se borrarán las palabras, contextos y elecciones de sugerencias aprendidos en este móvil. Las sugerencias fijas se quedan.",
         "learn_words_cleared": "Lo aprendido está borrado",
     },
     "values-hu": {
         "learn_words": "Tanulás az írásomból",
-        "learn_words_note": "Megszámolja, melyik szó után melyiket írod általában, csak ezen a telefonon, hogy javítsa a következő szó javaslatait. Semmit nem küld sehová és nem szinkronizál: minden telefon külön tanul, és egy új telefon nulláról indul. Soha nem tanul jelszavakban, privát vagy tanulásmentes mezőkben, e-mailben vagy webcímekben. Kikapcsolva nem tanul tovább és nem használja a tanultakat, de nem törli őket.",
+        "learn_words_note": "Megszámolja, mely szavakat írod általában az előző egy vagy két szó után, mely szavakat ismételsz, és mely javaslatokra koppintasz vagy melyeket hagyod figyelmen kívül, csak ezen a telefonon, a javaslatok javítására. A friss használat többet számít. Semmit nem küld sehová és nem szinkronizál: minden telefon külön tanul, és egy új telefon nulláról indul. Soha nem tanul jelszavakban, privát vagy tanulásmentes mezőkben, e-mailben vagy webcímekben. Kikapcsolva a tanulás és a tanultak használata is leáll, törlés nélkül.",
         "learn_words_clear": "Tanult szavak törlése",
-        "learn_words_clear_note": "Eltávolítja az ezen a telefonon tanult szópárokat",
-        "learn_words_clear_message": "Az ezen a telefonon tanult szópárok törlődnek. A rögzített javaslatok megmaradnak.",
+        "learn_words_clear_note": "Eltávolítja az ezen a telefonon tanult szavakat, környezeteket és javaslatválasztásokat",
+        "learn_words_clear_message": "Az ezen a telefonon tanult szavak, környezetek és javaslatválasztások törlődnek. A rögzített javaslatok megmaradnak.",
         "learn_words_cleared": "A tanult szavak törölve",
     },
     "values-de": {
         "learn_words": "Aus meinem Schreiben lernen",
-        "learn_words_note": "Zählt nur auf diesem Telefon, welches Wort du meist nach welchem schreibst, um die Vorschläge für das nächste Wort zu verbessern. Nichts wird gesendet oder synchronisiert: Jedes Telefon lernt für sich, und ein neues Telefon fängt bei null an. Lernt nie in Passwörtern, privaten oder lernfreien Feldern, E-Mail- oder Webadressen. Ausschalten beendet Lernen und Nutzung des Gelernten, ohne es zu löschen.",
+        "learn_words_note": "Zählt nur auf diesem Telefon, welche Wörter du meist nach dem vorigen oder den zwei vorigen schreibst, welche Wörter du wiederholst und welche Vorschläge du antippst oder übergehst, um die Vorschläge zu verbessern. Frische Nutzung zählt mehr. Nichts wird gesendet oder synchronisiert: Jedes Telefon lernt für sich, und ein neues Telefon fängt bei null an. Lernt nie in Passwörtern, privaten oder lernfreien Feldern, E-Mail- oder Webadressen. Ausschalten beendet Lernen und Nutzung des Gelernten, ohne es zu löschen.",
         "learn_words_clear": "Gelernte Wörter löschen",
-        "learn_words_clear_note": "Entfernt die auf diesem Telefon gelernten Wortpaare",
-        "learn_words_clear_message": "Die auf diesem Telefon gelernten Wortpaare werden gelöscht. Die festen Vorschläge bleiben.",
+        "learn_words_clear_note": "Entfernt gelernte Wörter, Kontexte und Vorschlagsauswahlen auf diesem Telefon",
+        "learn_words_clear_message": "Die auf diesem Telefon gelernten Wörter, Kontexte und Vorschlagsauswahlen werden gelöscht. Die festen Vorschläge bleiben.",
         "learn_words_cleared": "Gelernte Wörter gelöscht",
     },
     "values-fr": {
         "learn_words": "Apprendre de ma frappe",
-        "learn_words_note": "Compte, uniquement sur ce téléphone, quel mot vous tapez habituellement après quel autre, pour améliorer les suggestions du mot suivant. Rien n’est envoyé ni synchronisé : chaque téléphone apprend de son côté et un nouveau téléphone repart de zéro. N’apprend jamais dans les mots de passe, les champs privés ou sans apprentissage, les e-mails ou les adresses web. Désactiver arrête l’apprentissage et l’usage de ce qui a été appris, sans l’effacer.",
+        "learn_words_note": "Compte, uniquement sur ce téléphone, quels mots vous tapez habituellement après le mot précédent ou les deux précédents, quels mots vous répétez et quelles suggestions vous touchez ou ignorez, pour améliorer les suggestions. L’usage récent compte davantage. Rien n’est envoyé ni synchronisé : chaque téléphone apprend de son côté et un nouveau téléphone repart de zéro. N’apprend jamais dans les mots de passe, les champs privés ou sans apprentissage, les e-mails ou les adresses web. Désactiver arrête l’apprentissage et l’usage de ce qui a été appris, sans l’effacer.",
         "learn_words_clear": "Effacer les mots appris",
-        "learn_words_clear_note": "Supprime les paires de mots apprises sur ce téléphone",
-        "learn_words_clear_message": "Les paires de mots apprises sur ce téléphone seront effacées. Les suggestions fixes restent.",
+        "learn_words_clear_note": "Supprime les mots, contextes et choix de suggestions appris sur ce téléphone",
+        "learn_words_clear_message": "Les mots, contextes et choix de suggestions appris sur ce téléphone seront effacés. Les suggestions fixes restent.",
         "learn_words_cleared": "Mots appris effacés",
     },
     "values-it": {
         "learn_words": "Impara da ciò che scrivo",
-        "learn_words_note": "Conta solo su questo telefono quale parola scrivi di solito dopo quale altra, per migliorare i suggerimenti per la parola successiva. Nulla viene inviato o sincronizzato: ogni telefono impara per conto suo e un telefono nuovo riparte da zero. Non impara mai in password, campi privati o senza apprendimento, e-mail o indirizzi web. Disattivarlo ferma l’apprendimento e l’uso di ciò che è stato imparato, senza cancellarlo.",
+        "learn_words_note": "Conta, solo su questo telefono, quali parole scrivi di solito dopo la precedente o le due precedenti, quali parole ripeti e quali suggerimenti tocchi o ignori, per migliorare i suggerimenti. L’uso recente conta di più. Nulla viene inviato o sincronizzato: ogni telefono impara per conto suo e un telefono nuovo riparte da zero. Non impara mai in password, campi privati o senza apprendimento, e-mail o indirizzi web. Disattivandolo, apprendimento e uso di ciò che è stato imparato si fermano, senza cancellarlo.",
         "learn_words_clear": "Cancella le parole imparate",
-        "learn_words_clear_note": "Rimuove le coppie di parole imparate su questo telefono",
-        "learn_words_clear_message": "Le coppie di parole imparate su questo telefono saranno cancellate. I suggerimenti fissi restano.",
+        "learn_words_clear_note": "Rimuove parole, contesti e scelte di suggerimenti imparati su questo telefono",
+        "learn_words_clear_message": "Le parole, i contesti e le scelte di suggerimenti imparati su questo telefono saranno cancellati. I suggerimenti fissi restano.",
         "learn_words_cleared": "Parole imparate cancellate",
     },
     "values-pt-rBR": {
         "learn_words": "Aprender com a minha escrita",
-        "learn_words_note": "Conta, só neste telemóvel, que palavra você costuma escrever depois de qual, para melhorar as sugestões da próxima palavra. Nada é enviado nem sincronizado: cada telemóvel aprende por si e um telemóvel novo começa do zero. Nunca aprende em senhas, campos privados ou sem aprendizagem, e-mail ou endereços web. Desligar para de aprender e de usar o aprendido, sem o apagar.",
+        "learn_words_note": "Conta, só neste telemóvel, que palavras costumas escrever depois da anterior ou das duas anteriores, que palavras repetes e que sugestões tocas ou ignoras, para melhorar as sugestões. O uso recente conta mais. Nada é enviado nem sincronizado: cada telemóvel aprende por si e um telemóvel novo começa do zero. Nunca aprende em senhas, campos privados ou sem aprendizagem, e-mail ou endereços web. Desligar para de aprender e de usar o aprendido, sem o apagar.",
         "learn_words_clear": "Apagar o aprendido",
-        "learn_words_clear_note": "Remove os pares de palavras aprendidos neste telemóvel",
-        "learn_words_clear_message": "Os pares de palavras aprendidos neste telemóvel serão apagados. As sugestões fixas ficam.",
+        "learn_words_clear_note": "Remove palavras, contextos e escolhas de sugestões aprendidos neste telemóvel",
+        "learn_words_clear_message": "As palavras, contextos e escolhas de sugestões aprendidos neste telemóvel serão apagados. As sugestões fixas ficam.",
         "learn_words_cleared": "O aprendido foi apagado",
     },
     "values-pl": {
         "learn_words": "Ucz się z mojego pisania",
-        "learn_words_note": "Liczy tylko na tym telefonie, jakie słowo zwykle piszesz po jakim, aby ulepszyć podpowiedzi następnego słowa. Nic nie jest wysyłane ani synchronizowane: każdy telefon uczy się osobno, a nowy telefon zaczyna od zera. Nigdy nie uczy się w hasłach, polach prywatnych lub bez uczenia, e-mailach ani adresach internetowych. Wyłączenie zatrzymuje uczenie i używanie nauczonego, bez usuwania go.",
+        "learn_words_note": "Liczy tylko na tym telefonie, jakie słowa zwykle piszesz po poprzednim lub dwóch poprzednich, jakie słowa powtarzasz i które podpowiedzi wybierasz lub pomijasz, aby ulepszyć podpowiedzi. Niedawne użycie liczy się bardziej. Nic nie jest wysyłane ani synchronizowane: każdy telefon uczy się osobno, a nowy telefon zaczyna od zera. Nigdy nie uczy się w hasłach, polach prywatnych lub bez uczenia, e-mailach ani adresach internetowych. Wyłączenie zatrzymuje uczenie i używanie nauczonego, bez usuwania go.",
         "learn_words_clear": "Usuń nauczone słowa",
-        "learn_words_clear_note": "Usuwa pary słów nauczone na tym telefonie",
-        "learn_words_clear_message": "Pary słów nauczone na tym telefonie zostaną usunięte. Stałe podpowiedzi zostają.",
+        "learn_words_clear_note": "Usuwa nauczone słowa, konteksty i wybory podpowiedzi na tym telefonie",
+        "learn_words_clear_message": "Nauczone słowa, konteksty i wybory podpowiedzi na tym telefonie zostaną usunięte. Stałe podpowiedzi zostają.",
         "learn_words_cleared": "Nauczone słowa usunięte",
     },
     "values-nl": {
         "learn_words": "Leren van mijn typen",
-        "learn_words_note": "Telt alleen op deze telefoon welk woord je meestal na welk ander typt, om de suggesties voor het volgende woord te verbeteren. Er wordt niets verzonden of gesynchroniseerd: elke telefoon leert apart en een nieuwe telefoon begint vanaf nul. Leert nooit in wachtwoorden, privé- of leervrije velden, e-mail- of webadressen. Uitzetten stopt het leren en het gebruik van het geleerde, zonder het te wissen.",
+        "learn_words_note": "Telt alleen op deze telefoon welke woorden je meestal na het vorige of de twee vorige typt, welke woorden je herhaalt en welke suggesties je aantikt of negeert, om de suggesties te verbeteren. Recent gebruik telt zwaarder. Niets wordt verzonden of gesynchroniseerd: elke telefoon leert apart en een nieuwe telefoon begint vanaf nul. Leert nooit in wachtwoorden, privé- of leervrije velden, e-mail- of webadressen. Uitschakelen stopt het leren en het gebruik van het geleerde, zonder het te wissen.",
         "learn_words_clear": "Geleerde woorden wissen",
-        "learn_words_clear_note": "Verwijdert de op deze telefoon geleerde woordparen",
-        "learn_words_clear_message": "De op deze telefoon geleerde woordparen worden gewist. De vaste suggesties blijven.",
+        "learn_words_clear_note": "Verwijdert geleerde woorden, contexten en suggestiekeuzes op deze telefoon",
+        "learn_words_clear_message": "De op deze telefoon geleerde woorden, contexten en suggestiekeuzes worden gewist. De vaste suggesties blijven.",
         "learn_words_cleared": "Geleerde woorden gewist",
     },
 }
@@ -2711,6 +3368,7 @@ edit(
     "optional on-device learning (on by default) counts word pairs in private app "
     "storage on this phone only, never in password, private or no-learning, email "
     "or URL fields; nothing is sent or synced, and it can be deleted in settings |",
+    marker="two-word contexts",
 )
 
 
@@ -2721,6 +3379,7 @@ edit(
     "analytics or account system. Apart from the optional learned word-pair counts "
     "described above, it does not intentionally persist a typing history,\n"
     "passwords, audio or recognized speech.",
+    marker="optional learned word counts",
 )
 edit(
     privacy,
@@ -2729,6 +3388,7 @@ edit(
     "learning is enabled, are kept in a separate private preferences file on this "
     "phone only; each phone learns its own, nothing is synced, and the settings "
     "screen can delete them.",
+    marker="Learned word counts, when",
 )
 
 
@@ -2978,6 +3638,7 @@ edit_any(
     applyHeight();""",
         ),
     ],
+    marker="noteOfferedNextWords(next, emoji)",
 )
 edit(
     service,
@@ -3570,6 +4231,346 @@ edit(
     marker="searchAndGoHideTheKeyboard",
 )
 
+
+# ---------------------------------------------------------------- change 8: better predictions
+# Two-word context, recency, tapped/ignored proposals and repeated personal
+# words, all inside the change-4 store and its hard privacy gate. The old
+# pair store migrates in LearnedWords.parse; the settings row still deletes
+# the same "pairs" key, so it deletes everything learned here too.
+
+edit(
+    service,
+    '  private String lastLearnedKey = "";\n',
+    """  private String lastLearnedKey = "";
+  // Fork change 8: proposals on show, so a tap can rise and a pass-over can sink.
+  private List<String> offeredNext = List.of();
+  private String offeredPrevTwo, offeredPrev, offeredLanguage;
+  // Proposals already on show for the next context while the previous set is
+  // still unresolved (the strip refreshes before the finished word is learned).
+  private List<String> pendingNext = List.of();
+  private String pendingPrevTwo, pendingPrev, pendingLanguage;
+  private String lastNextPrevTwo, lastNextPrev, lastNextLanguage;
+""",
+    marker="private List<String> offeredNext",
+)
+
+# Personal completions join the typing strip without covering the correction;
+# note what next-word proposals are actually on show (emoji slot excluded).
+edit(
+    service,
+    """    if (emoji != null && shown.typed().isEmpty()) next = withEmojiSlot(next, emoji);
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);""",
+    """    if (emoji != null && shown.typed().isEmpty()) next = withEmojiSlot(next, emoji);
+    noteOfferedNextWords(next, emoji);
+    keyboard.showSuggestions(displaySuggestions(privateField), preview);""",
+    marker="noteOfferedNextWords(next, emoji)",
+)
+
+# Proposals now read the two finished words before the cursor.
+edit(
+    service,
+    '      return nextWords("", capitalsAtCursor());',
+    '      return nextWords(new String[] {"", ""}, "", capitalsAtCursor());',
+)
+edit(
+    service,
+    """    String previous = NextWords.context(beforeText.toString());
+    if (previous == null) return List.of();
+    return nextWords(previous, previous.isEmpty() && capitalsAtCursor());""",
+    """    String previous = NextWords.context(beforeText.toString());
+    if (previous == null) return List.of();
+    // Null learned context is code-like text: fixed proposals only there.
+    String[] context = LearnedWords.contextWords(beforeText.toString());
+    return nextWords(context, previous, previous.isEmpty() && capitalsAtCursor());""",
+    marker="LearnedWords.contextWords(beforeText.toString())",
+)
+
+edit(
+    service,
+    """  /** Fixed proposals, with this phone's learned pairs first when allowed here. */
+  private List<String> nextWords(String previous, boolean capitalize) {
+    List<String> fixed = NextWords.suggest(settings.language(), previous, capitalize);
+    if (!learningAllowed()) return fixed;
+    return learnedWords().suggest(settings.language(), previous, capitalize, fixed);
+  }""",
+    """  /** Fixed proposals, with this phone's learned suggestions first when allowed here. */
+  private List<String> nextWords(String[] context, String previous, boolean capitalize) {
+    lastNextPrevTwo = context == null ? null : context[0];
+    lastNextPrev = context == null ? previous : context[1];
+    lastNextLanguage = settings.language();
+    List<String> fixed = NextWords.suggest(settings.language(), previous, capitalize);
+    if (!learningAllowed() || context == null) return fixed;
+    return learnedWords()
+        .suggest(settings.language(), context[0], context[1], capitalize, fixed, today());
+  }
+
+  private static int today() {
+    return (int) (System.currentTimeMillis() / 86_400_000L);
+  }
+
+  /**
+   * Typing suggestions plus repeated personal words from this phone, in the
+   * other slots only: the typed word, its correction and the emoji slot keep
+   * their places, and nothing personal shows where learning is not allowed.
+   */
+  private CompositionSession.Suggestions displaySuggestions(boolean privateField) {
+    if (privateField) return CompositionSession.Suggestions.NONE;
+    if (shown.typed().isEmpty() || !learningAllowed()) return shown;
+    List<String> personal =
+        learnedWords().completions(settings.language(), shown.typed(), today());
+    if (personal.isEmpty()) return shown;
+    List<String> others = new java.util.ArrayList<>(personal);
+    for (String other : shown.others()) {
+      if (others.size() >= 2) break;
+      boolean seen = other.equalsIgnoreCase(shown.typed())
+          || (shown.correction() != null && other.equalsIgnoreCase(shown.correction()));
+      for (String existing : others) seen |= existing.equalsIgnoreCase(other);
+      if (!seen) others.add(other);
+    }
+    return new CompositionSession.Suggestions(
+        shown.typed(), shown.correction(), List.copyOf(others.subList(0, Math.min(2, others.size()))));
+  }
+
+  /** Remembers the next-word proposals actually on show, for tap/ignore learning. */
+  private void noteOfferedNextWords(List<String> displayed, String emoji) {
+    List<String> words = new java.util.ArrayList<>();
+    for (String word : displayed)
+      if (word != null && !word.equals(emoji)) words.add(word);
+    if (words.isEmpty()) return; // Typing or a paste offer hides them; not a pass-over yet.
+    if (words.equals(offeredNext)
+        && same(lastNextPrevTwo, offeredPrevTwo)
+        && same(lastNextPrev, offeredPrev)
+        && same(lastNextLanguage, offeredLanguage)) return;
+    if (words.equals(pendingNext)
+        && same(lastNextPrevTwo, pendingPrevTwo)
+        && same(lastNextPrev, pendingPrev)
+        && same(lastNextLanguage, pendingLanguage)) return;
+    if (!offeredNext.isEmpty()
+        && !(same(lastNextPrevTwo, offeredPrevTwo)
+            && same(lastNextPrev, offeredPrev)
+            && same(lastNextLanguage, offeredLanguage))) {
+      pendingNext = List.copyOf(words);
+      pendingPrevTwo = lastNextPrevTwo;
+      pendingPrev = lastNextPrev;
+      pendingLanguage = lastNextLanguage;
+      return;
+    }
+    offeredNext = List.copyOf(words);
+    offeredPrevTwo = lastNextPrevTwo;
+    offeredPrev = lastNextPrev;
+    offeredLanguage = lastNextLanguage;
+    pendingNext = List.of();
+  }
+
+  private static boolean same(String a, String b) {
+    return a == null ? b == null : a.equals(b);
+  }
+
+  /**
+   * The user finished a word while proposals were on show: the ones not
+   * chosen were passed over. Only counts when the finished word's context is
+   * the offered context, in a field where learning is allowed.
+   */
+  private boolean resolveOfferedNextWords(String[] triple) {
+    if (offeredNext.isEmpty() && pendingNext.isEmpty()) return false;
+    List<String> offered = offeredNext;
+    List<String> pending = pendingNext;
+    offeredNext = List.of();
+    pendingNext = List.of();
+    if (triple == null || !learningAllowed()) return false;
+    String chosen = LearnedWords.normalize(triple[2]);
+    boolean changed =
+        ignorePassedOver(offered, offeredPrevTwo, offeredPrev, offeredLanguage, triple, chosen);
+    boolean sameContext =
+        same(pendingPrevTwo, offeredPrevTwo)
+            && same(pendingPrev, offeredPrev)
+            && same(pendingLanguage, offeredLanguage);
+    if (!sameContext)
+      changed |=
+          ignorePassedOver(pending, pendingPrevTwo, pendingPrev, pendingLanguage, triple, chosen);
+    // Proposals for after the word just finished become the set on show.
+    if (!pending.isEmpty()
+        && settings.language().equals(pendingLanguage)
+        && same(pendingPrev, chosen)
+        && same(pendingPrevTwo, triple[1])) {
+      offeredNext = pending;
+      offeredPrevTwo = pendingPrevTwo;
+      offeredPrev = pendingPrev;
+      offeredLanguage = pendingLanguage;
+    }
+    return changed;
+  }
+
+  private boolean ignorePassedOver(
+      List<String> offered,
+      String prevTwo,
+      String prev,
+      String language,
+      String[] triple,
+      String chosen) {
+    if (offered.isEmpty()
+        || !settings.language().equals(language)
+        || !same(triple[0], prevTwo)
+        || !same(triple[1], prev)) return false;
+    boolean changed = false;
+    for (String word : offered)
+      if (!word.equalsIgnoreCase(chosen))
+        changed |= learnedWords().ignore(language, prevTwo, prev, word, today());
+    return changed;
+  }""",
+    marker="private CompositionSession.Suggestions displaySuggestions",
+)
+
+# The field gate itself now lives in LearnedWords, where it is unit-tested.
+edit(
+    service,
+    """    if ((info.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+        || (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
+    int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
+    return variation != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        && variation != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        && variation != InputType.TYPE_TEXT_VARIATION_URI
+        && variation != InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+        && variation != InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS;
+  }
+
+  private LearnedWords learnedWords() {""",
+    """    return LearnedWords.allowedField(info.inputType, info.imeOptions);
+  }
+
+  private LearnedWords learnedWords() {""",
+    marker="LearnedWords.allowedField(info.inputType, info.imeOptions)",
+)
+
+# Learning a finished word now counts its two-word context and personal word,
+# and resolves any proposals that were on show for that context.
+edit(
+    service,
+    """  /** Counts the pair just finished at the cursor, once per position. */
+  private void learnFromCursor() {
+    if (!learningAllowed()) return;
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return;
+    CharSequence before = ic.getTextBeforeCursor(160, 0);
+    String[] pair = LearnedWords.lastPair(before == null ? null : before.toString());
+    if (pair == null) return;
+    SurroundingText text = ic.getSurroundingText(0, 0, 0);
+    int cursor =
+        text == null || text.getOffset() < 0 ? -1 : text.getOffset() + text.getSelectionEnd();
+    String key = cursor + "|" + settings.language() + "|" + pair[0] + "|" + pair[1];
+    if (key.equals(lastLearnedKey)) return;
+    lastLearnedKey = key;
+    if (learnedWords().learn(settings.language(), pair[0], pair[1])) saveLearned();
+  }""",
+    """  /** Counts the word just finished at the cursor, once per position. */
+  private void learnFromCursor() {
+    if (!learningAllowed()) return;
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return;
+    CharSequence before = ic.getTextBeforeCursor(160, 0);
+    String[] triple = LearnedWords.lastWords(before == null ? null : before.toString());
+    if (triple == null) {
+      offeredNext = List.of();
+      pendingNext = List.of();
+      return;
+    }
+    boolean changed = resolveOfferedNextWords(triple);
+    SurroundingText text = ic.getSurroundingText(0, 0, 0);
+    int cursor =
+        text == null || text.getOffset() < 0 ? -1 : text.getOffset() + text.getSelectionEnd();
+    String key =
+        cursor + "|" + settings.language() + "|" + triple[0] + "|" + triple[1] + "|" + triple[2];
+    if (key.equals(lastLearnedKey)) {
+      if (changed) saveLearned();
+      return;
+    }
+    lastLearnedKey = key;
+    changed |=
+        learnedWords()
+            .learnContext(settings.language(), triple[0], triple[1], triple[2], today());
+    if (changed) saveLearned();
+  }""",
+    marker="String[] triple = LearnedWords.lastWords",
+)
+
+# Tapping a next-word proposal reinforces it in its context; tapping a
+# completion reinforces that personal word.
+edit(
+    service,
+    """    composition.finish();
+    CharSequence before = ic.getTextBeforeCursor(1, 0);
+    String prefix = "";
+    if (before != null && before.length() > 0) {
+      char last = before.charAt(before.length() - 1);
+      if (!Character.isWhitespace(last) && last != '¿' && last != '¡' && last != '('
+          && last != '«' && last != '"') prefix = " ";
+    }
+    ic.commitText(prefix + value + " ", 1);
+    learnFromCursor();""",
+    """    composition.finish();
+    CharSequence tapBefore = ic.getTextBeforeCursor(128, 0);
+    String[] tapContext =
+        offeredNext.isEmpty()
+            ? LearnedWords.contextWords(tapBefore == null ? "" : tapBefore.toString())
+            : new String[] {offeredPrevTwo, offeredPrev};
+    String tapLanguage = settings.language();
+    CharSequence before = ic.getTextBeforeCursor(1, 0);
+    String prefix = "";
+    if (before != null && before.length() > 0) {
+      char last = before.charAt(before.length() - 1);
+      if (!Character.isWhitespace(last) && last != '¿' && last != '¡' && last != '('
+          && last != '«' && last != '"') prefix = " ";
+    }
+    ic.commitText(prefix + value + " ", 1);
+    learnFromCursor();
+    if (learningAllowed()
+        && tapContext != null
+        && learnedWords().tap(tapLanguage, tapContext[0], tapContext[1], value, today()))
+      saveLearned();""",
+    marker="String[] tapContext",
+)
+edit(
+    service,
+    """    if (value != null) {
+      composition.pick(value);
+      learnFromCursor();
+      return;
+    }""",
+    """    if (value != null) {
+      composition.pick(value);
+      learnFromCursor();
+      if (learningAllowed() && learnedWords().tapWord(settings.language(), value, today()))
+        saveLearned();
+      return;
+    }""",
+    marker="learnedWords().tapWord(settings.language(), value, today())",
+)
+edit(
+    service,
+    'learnedWords().learnText(settings.language(), value)',
+    'learnedWords().learnText(settings.language(), value, today())',
+)
+
+# Privacy doc: say what change 8 counts, still only on this phone.
+edit(
+    privacy,
+    "optional on-device learning (on by default) counts word pairs in private app storage",
+    "optional on-device learning (on by default) counts word pairs, two-word contexts, "
+    "repeated words and tapped or ignored suggestions in private app storage",
+    marker="two-word contexts",
+)
+edit(
+    privacy,
+    "Apart from the optional learned word-pair counts described above",
+    "Apart from the optional learned word counts described above",
+    marker="optional learned word counts",
+)
+edit(
+    privacy,
+    "Learned word-pair counts, when learning is enabled",
+    "Learned word counts, when learning is enabled",
+    marker="Learned word counts, when",
+)
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
