@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fork changes 1 (paste offers), 2 (delete slider) and 3 (next-word prediction)
+"""Fork changes 1 (paste offers), 2 (delete slider), 3 (next-word prediction)
+and 4 (on-device learning for those predictions)
 on a fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
@@ -18,9 +19,9 @@ JAVA = MAIN / "java/hu/keyboard/proof"
 changed = []
 
 
-def edit(path, old, new, count=1):
+def edit(path, old, new, count=1, marker=None):
     text = path.read_text(encoding="utf-8")
-    if new in text:
+    if new in text or (marker is not None and marker in text):
         return  # already applied (several replacements contain their anchor)
     found = text.count(old)
     if found < count:
@@ -1664,6 +1665,7 @@ edit(
     """                if ("next_word".equals(k) || "language".equals(k)) refreshStrip();
                 applyWindowTheme();
                 if (composition != null) {""",
+    marker='"next_word".equals(k)',
 )
 edit(
     service,
@@ -1786,6 +1788,7 @@ edit(
 
   @Override
   public void pick(String value) {''',
+    marker="private List<String> nextWordSuggestions()",
 )
 
 # Setting, next to the delete slider in correction and suggestions, on by default.
@@ -1805,39 +1808,39 @@ edit(
 NEXT_WORD_LOCALES = {
     "values": {
         "next_word": "Next-word suggestions",
-        "next_word_note": "When no word is being typed, the strip offers likely next words from fixed lists for the typing language. It does not learn from what you write and stores nothing.",
+        "next_word_note": "When no word is being typed, the strip offers likely next words from fixed lists for the typing language. With learning on, this phone's learned pairs come first.",
     },
     "values-es": {
         "next_word": "Sugerencias de palabra siguiente",
-        "next_word_note": "Sin palabra en curso, la franja ofrece palabras siguientes probables de listas fijas del idioma. No aprende de lo que escribes ni guarda nada.",
+        "next_word_note": "Sin palabra en curso, la franja ofrece palabras siguientes probables de listas fijas del idioma. Con el aprendizaje encendido, primero van las parejas aprendidas en este móvil.",
     },
     "values-hu": {
         "next_word": "Következő szó javaslatai",
-        "next_word_note": "Ha nem írsz éppen szót, a sáv a nyelv rögzített listáiból ajánl valószínű következő szavakat. Nem tanul abból, amit írsz, és semmit sem tárol.",
+        "next_word_note": "Ha nem írsz éppen szót, a sáv a nyelv rögzített listáiból ajánl valószínű következő szavakat. Bekapcsolt tanulás mellett az ezen a telefonon tanult párok jönnek először.",
     },
     "values-de": {
         "next_word": "Vorschläge für das nächste Wort",
-        "next_word_note": "Ohne laufendes Wort bietet die Leiste wahrscheinliche nächste Wörter aus festen Listen der Sprache. Sie lernt nicht aus deinem Schreiben und speichert nichts.",
+        "next_word_note": "Ohne laufendes Wort bietet die Leiste wahrscheinliche nächste Wörter aus festen Listen der Sprache. Mit eingeschaltetem Lernen kommen die auf diesem Telefon gelernten Paare zuerst.",
     },
     "values-fr": {
         "next_word": "Suggestions du mot suivant",
-        "next_word_note": "Sans mot en cours, la barre propose des mots suivants probables issus de listes fixes de la langue. Elle n’apprend pas de ce que vous écrivez et ne conserve rien.",
+        "next_word_note": "Sans mot en cours, la barre propose des mots suivants probables issus de listes fixes de la langue. Avec l’apprentissage activé, les paires apprises sur ce téléphone passent d’abord.",
     },
     "values-it": {
         "next_word": "Suggerimenti per la parola successiva",
-        "next_word_note": "Senza una parola in corso, la barra propone parole successive probabili da liste fisse della lingua. Non impara da ciò che scrivi e non conserva nulla.",
+        "next_word_note": "Senza una parola in corso, la barra propone parole successive probabili da liste fisse della lingua. Con l’apprendimento attivo, le coppie imparate su questo telefono vengono prima.",
     },
     "values-pt-rBR": {
         "next_word": "Sugestões da próxima palavra",
-        "next_word_note": "Sem uma palavra em curso, a barra oferece próximas palavras prováveis de listas fixas do idioma. Não aprende com o que você escreve nem guarda nada.",
+        "next_word_note": "Sem uma palavra em curso, a barra oferece próximas palavras prováveis de listas fixas do idioma. Com a aprendizagem ligada, os pares aprendidos neste telemóvel vêm primeiro.",
     },
     "values-pl": {
         "next_word": "Podpowiedzi następnego słowa",
-        "next_word_note": "Gdy nie wpisujesz słowa, pasek proponuje prawdopodobne następne słowa ze stałych list języka. Nie uczy się z tego, co piszesz, i niczego nie zapisuje.",
+        "next_word_note": "Gdy nie wpisujesz słowa, pasek proponuje prawdopodobne następne słowa ze stałych list języka. Przy włączonym uczeniu pary nauczone na tym telefonie są pierwsze.",
     },
     "values-nl": {
         "next_word": "Suggesties voor het volgende woord",
-        "next_word_note": "Zonder lopend woord biedt de balk waarschijnlijke volgende woorden uit vaste lijsten van de taal. Hij leert niet van wat je schrijft en bewaart niets.",
+        "next_word_note": "Zonder lopend woord biedt de balk waarschijnlijke volgende woorden uit vaste lijsten van de taal. Met leren aan komen de op deze telefoon geleerde paren eerst.",
     },
 }
 
@@ -1855,6 +1858,706 @@ for folder, values in NEXT_WORD_LOCALES.items():
         path.write_text(text.replace("</resources>", additions + "</resources>", 1), encoding="utf-8")
         changed.append(str(path.relative_to(ROOT)))
 
+# ---------------------------------------------------------------- change 4: learning
+# Optional on-device learning for next-word suggestions, on by default at the
+# owner's request: counts of word pairs per typing language, kept only in this
+# phone's private app storage, never sent or synced (each phone learns its
+# own; a new phone starts from zero, and app backup is disabled upstream).
+# Hard privacy gates: never learns or shows learned words in password,
+# private or no-personalized-learning fields (Muse), email, URL, numeric,
+# name/address or emoji-search fields. Only plain letter words are counted,
+# with a size cap and pruning of the least used pairs. Turning the setting
+# off stops learning and stops using what was learned, without deleting it;
+# a separate row deletes it. If next-word suggestions are off, no learning.
+
+LEARNED_WORDS_JAVA = r'''// SPDX-License-Identifier: GPL-3.0-only
+package hu.keyboard.proof;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Fork change 4: on-device learning for next-word suggestions. Counts how
+ * often a word follows another (or starts a sentence) per typing language.
+ * The counts live only in this phone's private app storage: nothing is sent
+ * anywhere or synced, so each phone learns its own and a new phone starts
+ * from zero. The service decides which fields may teach or show learned
+ * words; this class only validates plain letter words and keeps the store
+ * bounded, pruning the least used pairs.
+ */
+final class LearnedWords {
+  static final int MAX_PAIRS = 3000;
+  private static final int PRUNE_TO = 2400;
+  private static final int MAX_PER_PREVIOUS = 20;
+  private static final int MAX_COUNT = 999;
+  private static final int MAX_WORD = 24;
+
+  // Key: language + '\t' + previous ("" = sentence start) + '\t' + next.
+  private final Map<String, Integer> counts = new HashMap<>();
+
+  int size() {
+    return counts.size();
+  }
+
+  void clear() {
+    counts.clear();
+  }
+
+  /** Counts one pair; returns true when the store changed. */
+  boolean learn(String language, String previous, String next) {
+    String word = normalize(next);
+    String before = previous == null || previous.isEmpty() ? "" : normalize(previous);
+    if (language == null || language.isEmpty() || word == null || before == null) return false;
+    String key = language + "\t" + before + "\t" + word;
+    Integer old = counts.get(key);
+    if (old == null) {
+      prunePrevious(language, before);
+      counts.put(key, 1);
+      prune();
+    } else if (old < MAX_COUNT) counts.put(key, old + 1);
+    else return false;
+    return true;
+  }
+
+  /** Counts the word pairs of a dictated or pasted-by-typing text, capped. */
+  boolean learnText(String language, String text) {
+    if (text == null) return false;
+    boolean changed = false;
+    String previous = "";
+    int pairs = 0;
+    int i = 0;
+    while (i < text.length() && pairs < 60) {
+      int cp = text.codePointAt(i);
+      if (Character.isLetter(cp)) {
+        int start = i;
+        while (i < text.length()) {
+          int c = text.codePointAt(i);
+          if (!Character.isLetter(c) && c != '\'' && c != '’' && c != '-') break;
+          i += Character.charCount(c);
+        }
+        String word = normalize(text.substring(start, i));
+        if (word != null) {
+          changed |= learn(language, previous, word);
+          previous = word;
+          pairs++;
+        }
+      } else {
+        if (cp == '.' || cp == '!' || cp == '?' || cp == '…' || cp == '\n') previous = "";
+        i += Character.charCount(cp);
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Three proposals: learned pairs seen at least twice first, then the fixed
+   * list, then pairs seen once fill any gap, so one typo does not jump ahead.
+   */
+  List<String> suggest(String language, String previous, boolean capitalize, List<String> fixed) {
+    String before = previous == null || previous.isEmpty() ? "" : normalize(previous);
+    List<Map.Entry<String, Integer>> learned = new ArrayList<>();
+    if (language != null && before != null) {
+      String prefix = language + "\t" + before + "\t";
+      for (Map.Entry<String, Integer> entry : counts.entrySet())
+        if (entry.getKey().startsWith(prefix)) learned.add(entry);
+      learned.sort(
+          Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
+              .reversed()
+              .thenComparing(e -> e.getKey()));
+    }
+    List<String> result = new ArrayList<>();
+    for (Map.Entry<String, Integer> entry : learned)
+      if (entry.getValue() >= 2) add(result, wordOf(entry.getKey()), capitalize);
+    if (fixed != null) for (String word : fixed) add(result, word, false);
+    for (Map.Entry<String, Integer> entry : learned)
+      if (entry.getValue() < 2) add(result, wordOf(entry.getKey()), capitalize);
+    return result;
+  }
+
+  private static String wordOf(String key) {
+    return key.substring(key.lastIndexOf('\t') + 1);
+  }
+
+  private static void add(List<String> result, String word, boolean capitalize) {
+    if (result.size() >= 3 || word == null) return;
+    for (String existing : result) if (existing.equalsIgnoreCase(word)) return;
+    result.add(capitalize ? capitalize(word) : word);
+  }
+
+  private static String capitalize(String word) {
+    if (word.isEmpty() || Character.isUpperCase(word.codePointAt(0))) return word;
+    int first = word.offsetByCodePoints(0, 1);
+    return word.substring(0, first).toUpperCase(Locale.ROOT) + word.substring(first);
+  }
+
+  /** Plain letter words only: no digits, codes, addresses or long tokens. */
+  static String normalize(String word) {
+    if (word == null) return null;
+    String value = word.strip().toLowerCase(Locale.ROOT);
+    while (!value.isEmpty() && "'’-".indexOf(value.charAt(0)) >= 0) value = value.substring(1);
+    while (!value.isEmpty() && "'’-".indexOf(value.charAt(value.length() - 1)) >= 0)
+      value = value.substring(0, value.length() - 1);
+    int length = value.codePointCount(0, value.length());
+    if (length < 1 || length > MAX_WORD) return null;
+    boolean letter = false;
+    for (int i = 0; i < value.length(); ) {
+      int cp = value.codePointAt(i);
+      if (Character.isLetter(cp)) letter = true;
+      else if (cp != '\'' && cp != '’' && cp != '-') return null;
+      i += Character.charCount(cp);
+    }
+    return letter ? value : null;
+  }
+
+  /**
+   * The last finished pair in the text before the cursor as {previous, next},
+   * with previous "" at a sentence start, or null when there is no clean pair
+   * (mid-code, address-like text, or a separator that was already counted).
+   */
+  static String[] lastPair(String before) {
+    if (before == null || before.isEmpty()) return null;
+    int end = before.length();
+    int spaces = 0;
+    while (end > 0 && (before.charAt(end - 1) == ' ' || before.charAt(end - 1) == '\t')) {
+      end--;
+      spaces++;
+    }
+    if (end == 0 || spaces > 1) return null;
+    char last = before.charAt(end - 1);
+    if (isBoundary(last)) {
+      if (spaces > 0) return null; // "word. " was already counted at the period
+      end--;
+      while (end > 0 && (before.charAt(end - 1) == ' ' || before.charAt(end - 1) == '\t')) end--;
+      if (end == 0) return null;
+      last = before.charAt(end - 1);
+    }
+    if (!Character.isLetter(last)) return null;
+    int nextStart = wordStart(before, end);
+    if (nextStart >= end || gluedToCode(before, nextStart)) return null;
+    String next = normalize(before.substring(nextStart, end));
+    if (next == null) return null;
+    int prevEnd = nextStart;
+    while (prevEnd > 0 && (before.charAt(prevEnd - 1) == ' ' || before.charAt(prevEnd - 1) == '\t'))
+      prevEnd--;
+    if (prevEnd == 0) return new String[] {"", next};
+    char beforePrev = before.charAt(prevEnd - 1);
+    if (isSentenceEnd(beforePrev) || beforePrev == '¿' || beforePrev == '¡'
+        || beforePrev == '"' || beforePrev == '«' || beforePrev == '(')
+      return new String[] {"", next};
+    if (beforePrev == ',' || beforePrev == ';' || beforePrev == ':') {
+      prevEnd--;
+      while (prevEnd > 0 && (before.charAt(prevEnd - 1) == ' ' || before.charAt(prevEnd - 1) == '\t'))
+        prevEnd--;
+      if (prevEnd == 0) return new String[] {"", next};
+      beforePrev = before.charAt(prevEnd - 1);
+      if (isSentenceEnd(beforePrev)) return new String[] {"", next};
+    }
+    if (Character.isDigit(beforePrev) || beforePrev == '@' || beforePrev == '_') return null;
+    if (!Character.isLetter(beforePrev)) return new String[] {"", next};
+    int prevStart = wordStart(before, prevEnd);
+    if (prevStart >= prevEnd || gluedToCode(before, prevStart)) return null;
+    String previous = normalize(before.substring(prevStart, prevEnd));
+    return previous == null ? null : new String[] {previous, next};
+  }
+
+  private static boolean isBoundary(char c) {
+    return isSentenceEnd(c) || c == ',' || c == ';' || c == ':';
+  }
+
+  private static boolean isSentenceEnd(char c) {
+    return c == '.' || c == '!' || c == '?' || c == '…' || c == '\n';
+  }
+
+  /** A word glued to a digit, @ or _ is part of a code or address, not prose. */
+  private static boolean gluedToCode(String text, int start) {
+    if (start == 0) return false;
+    char before = text.charAt(start - 1);
+    return Character.isDigit(before) || before == '@' || before == '_';
+  }
+
+  private static int wordStart(String text, int end) {
+    int start = end;
+    while (start > 0) {
+      int cp = text.codePointBefore(start);
+      if (!Character.isLetter(cp) && cp != '\'' && cp != '’' && cp != '-') break;
+      start = text.offsetByCodePoints(start, -1);
+    }
+    while (start < end && !Character.isLetter(text.codePointAt(start)))
+      start = text.offsetByCodePoints(start, 1);
+    return start;
+  }
+
+  private void prunePrevious(String language, String previous) {
+    String prefix = language + "\t" + previous + "\t";
+    List<Map.Entry<String, Integer>> mine = new ArrayList<>();
+    for (Map.Entry<String, Integer> entry : counts.entrySet())
+      if (entry.getKey().startsWith(prefix)) mine.add(entry);
+    if (mine.size() < MAX_PER_PREVIOUS) return;
+    mine.sort(
+        Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
+            .thenComparing(e -> e.getKey()));
+    for (int i = 0; i <= mine.size() - MAX_PER_PREVIOUS; i++) counts.remove(mine.get(i).getKey());
+  }
+
+  private void prune() {
+    if (counts.size() <= MAX_PAIRS) return;
+    List<Map.Entry<String, Integer>> all = new ArrayList<>(counts.entrySet());
+    all.sort(
+        Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
+            .thenComparing(e -> e.getKey()));
+    for (int i = 0; i < all.size() - PRUNE_TO; i++) counts.remove(all.get(i).getKey());
+  }
+
+  String serialize() {
+    StringBuilder out = new StringBuilder();
+    List<String> keys = new ArrayList<>(counts.keySet());
+    keys.sort(null);
+    for (String key : keys) out.append(key).append('\t').append(counts.get(key)).append('\n');
+    return out.toString();
+  }
+
+  static LearnedWords parse(String stored) {
+    LearnedWords learned = new LearnedWords();
+    if (stored == null) return learned;
+    for (String line : stored.split("\n")) {
+      String[] fields = line.split("\t", -1);
+      if (fields.length != 4) continue;
+      String next = normalize(fields[2]);
+      String previous = fields[1].isEmpty() ? "" : normalize(fields[1]);
+      if (fields[0].isEmpty() || next == null || previous == null) continue;
+      try {
+        int count = Integer.parseInt(fields[3]);
+        if (count > 0)
+          learned.counts.put(
+              fields[0] + "\t" + previous + "\t" + next, Math.min(count, MAX_COUNT));
+      } catch (NumberFormatException ignored) {
+        // A damaged line is dropped, never guessed at.
+      }
+    }
+    learned.prune();
+    return learned;
+  }
+}
+'''
+
+write_new(JAVA / "LearnedWords.java", LEARNED_WORDS_JAVA)
+write_new(
+    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/LearnedWordsTest.java",
+    r'''// SPDX-License-Identifier: GPL-3.0-only
+package hu.keyboard.proof;
+
+import static org.junit.Assert.*;
+
+import java.util.List;
+import org.junit.Test;
+
+public final class LearnedWordsTest {
+  @Test
+  public void learnedPairsBeatFixedAfterTwice() {
+    LearnedWords learned = new LearnedWords();
+    learned.learn("es", "hola", "jonás");
+    assertEquals(
+        List.of("qué", "buenas", "perdona"),
+        learned.suggest("es", "hola", false, List.of("qué", "buenas", "perdona")));
+    learned.learn("es", "hola", "jonás");
+    assertEquals(
+        List.of("jonás", "qué", "buenas"),
+        learned.suggest("es", "hola", false, List.of("qué", "buenas", "perdona")));
+  }
+
+  @Test
+  public void sentenceStartersLearnAndCapitalize() {
+    LearnedWords learned = new LearnedWords();
+    learned.learn("es", "", "buenas");
+    learned.learn("es", "", "buenas");
+    assertEquals(
+        List.of("Buenas", "Hola", "Vale"),
+        learned.suggest("es", "", true, List.of("Hola", "Vale", "Gracias")));
+  }
+
+  @Test
+  public void languagesDoNotMix() {
+    LearnedWords learned = new LearnedWords();
+    learned.learn("en", "hello", "jonas");
+    learned.learn("en", "hello", "jonas");
+    assertEquals(
+        List.of("qué", "buenas", "perdona"),
+        learned.suggest("es", "hello", false, List.of("qué", "buenas", "perdona")));
+  }
+
+  @Test
+  public void onlyPlainWordsAreCounted() {
+    LearnedWords learned = new LearnedWords();
+    assertFalse(learned.learn("es", "hola", "abc123"));
+    assertFalse(learned.learn("es", "hola", "a@b"));
+    assertFalse(learned.learn("es", "hola", "una-palabra-demasiado-larga-para-aprender"));
+    assertEquals(0, learned.size());
+  }
+
+  @Test
+  public void lastPairReadsProseAndRejectsCodes() {
+    assertArrayEquals(new String[] {"hola", "qué"}, LearnedWords.lastPair("Hola qué "));
+    assertArrayEquals(new String[] {"", "vale"}, LearnedWords.lastPair("Hola. Vale "));
+    assertArrayEquals(new String[] {"", "vale"}, LearnedWords.lastPair("Vale"));
+    assertNull(LearnedWords.lastPair("Hola. "));
+    assertNull(LearnedWords.lastPair("hola qué  "));
+    assertNull(LearnedWords.lastPair("código abc123 "));
+    assertNull(LearnedWords.lastPair("escribe a jonas@ejemplo "));
+  }
+
+  @Test
+  public void storeRoundTripsAndPrunes() {
+    LearnedWords learned = new LearnedWords();
+    learned.learn("es", "hola", "qué");
+    learned.learn("es", "hola", "qué");
+    LearnedWords restored = LearnedWords.parse(learned.serialize() + "linea-rota\n");
+    assertEquals(
+        List.of("qué", "buenas", "perdona"),
+        restored.suggest("es", "hola", false, List.of("qué", "buenas", "perdona")));
+    for (int i = 0; i < LearnedWords.MAX_PAIRS + 50; i++)
+      learned.learn("es", "palabra" + letters(i), "siguiente");
+    assertTrue(learned.size() <= LearnedWords.MAX_PAIRS);
+  }
+
+  private static String letters(int value) {
+    StringBuilder out = new StringBuilder();
+    int rest = value;
+    do {
+      out.append((char) ('a' + rest % 26));
+      rest /= 26;
+    } while (rest > 0);
+    return out.toString();
+  }
+}
+''',
+)
+
+# Service: storage in its own private preferences file, so learning never
+# triggers the settings listener; a version stamp lets the settings screen
+# delete the store while the service is alive.
+edit(
+    service,
+    "  private boolean slideBlind;\n",
+    """  private boolean slideBlind;
+  // Fork change 4: learned next-word pairs, this phone only, never synced.
+  private android.content.SharedPreferences learnedPrefs;
+  private LearnedWords learned;
+  private long learnedVersion = -1;
+  private String lastLearnedKey = "";
+""",
+)
+edit(
+    service,
+    "    settings = new KeyboardSettings(this);\n",
+    """    settings = new KeyboardSettings(this);
+    learnedPrefs = getSharedPreferences("learned_words_v1", MODE_PRIVATE);
+""",
+)
+edit(
+    service,
+    '                if ("next_word".equals(k) || "language".equals(k)) refreshStrip();',
+    '                if ("next_word".equals(k) || "learn_words".equals(k)\n'
+    '                    || "language".equals(k)) refreshStrip();',
+)
+
+# Proposals merge learned pairs over the fixed lists, but learned words are
+# never shown in private or no-learning fields.
+edit(
+    service,
+    '      return NextWords.suggest(settings.language(), "", capitalsAtCursor());',
+    '      return nextWords("", capitalsAtCursor());',
+    count=2,
+)
+edit(
+    service,
+    """    return NextWords.suggest(
+        settings.language(), previous, sentenceStart && capitalsAtCursor());""",
+    """    return nextWords(previous, sentenceStart && capitalsAtCursor());""",
+)
+edit(
+    service,
+    "  /** Last word before the cursor, keeping inner apostrophes and hyphens. */",
+    """  /** Fixed proposals, with this phone's learned pairs first when allowed here. */
+  private List<String> nextWords(String previous, boolean capitalize) {
+    List<String> fixed = NextWords.suggest(settings.language(), previous, capitalize);
+    if (!learningAllowed()) return fixed;
+    return learnedWords().suggest(settings.language(), previous, capitalize, fixed);
+  }
+
+  /**
+   * Fork change 4 hard gate: learning and learned words only in ordinary text
+   * fields. Passwords, private or no-personalized-learning fields (Muse),
+   * email, URL, numeric, name/address, no-suggestions and emoji search are
+   * all out, as are both next-word settings being off.
+   */
+  private boolean learningAllowed() {
+    EditorInfo info = getCurrentInputEditorInfo();
+    if (!inputViewActive
+        || searching
+        || sensitive
+        || info == null
+        || privateEditor(info)
+        || !stripEnabled()
+        || !settings.enabled("next_word", true)
+        || !settings.enabled("learn_words", true)) return false;
+    if ((info.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+        || (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
+    int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
+    return variation != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        && variation != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        && variation != InputType.TYPE_TEXT_VARIATION_URI
+        && variation != InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+        && variation != InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS;
+  }
+
+  private LearnedWords learnedWords() {
+    long version = learnedPrefs.getLong("version", 0);
+    if (learned == null || version != learnedVersion) {
+      learned = LearnedWords.parse(learnedPrefs.getString("pairs", ""));
+      learnedVersion = version;
+    }
+    return learned;
+  }
+
+  private void saveLearned() {
+    long version = Math.max(System.currentTimeMillis(), learnedVersion + 1);
+    learnedVersion = version;
+    learnedPrefs
+        .edit()
+        .putString("pairs", learned.serialize())
+        .putLong("version", version)
+        .apply();
+  }
+
+  /** Counts the pair just finished at the cursor, once per position. */
+  private void learnFromCursor() {
+    if (!learningAllowed()) return;
+    InputConnection ic = getCurrentInputConnection();
+    if (ic == null) return;
+    CharSequence before = ic.getTextBeforeCursor(160, 0);
+    String[] pair = LearnedWords.lastPair(before == null ? null : before.toString());
+    if (pair == null) return;
+    SurroundingText text = ic.getSurroundingText(0, 0, 0);
+    int cursor =
+        text == null || text.getOffset() < 0 ? -1 : text.getOffset() + text.getSelectionEnd();
+    String key = cursor + "|" + settings.language() + "|" + pair[0] + "|" + pair[1];
+    if (key.equals(lastLearnedKey)) return;
+    lastLearnedKey = key;
+    if (learnedWords().learn(settings.language(), pair[0], pair[1])) saveLearned();
+  }
+
+  /** Last word before the cursor, keeping inner apostrophes and hyphens. */""",
+)
+
+# Learning hooks: word boundaries while typing, strip picks, next-word picks,
+# enter, symbol keys and dictation. Paste offers never teach.
+edit(
+    service,
+    """    if (value.equals(" ") && doubleSpacePeriod()) return;
+    composition.type(value, x, y);""",
+    """    if (value.equals(" ") && doubleSpacePeriod()) return;
+    composition.type(value, x, y);
+    if (!value.codePoints().allMatch(Character::isLetter)) learnFromCursor();""",
+)
+edit(
+    service,
+    """    composition.finish();
+    InputConnection ic = getCurrentInputConnection();
+    if (ic != null) ic.commitText(value, 1);
+  }
+
+  @Override
+  public void delete() {""",
+    """    composition.finish();
+    InputConnection ic = getCurrentInputConnection();
+    if (ic != null) ic.commitText(value, 1);
+    learnFromCursor();
+  }
+
+  @Override
+  public void delete() {""",
+)
+edit(
+    service,
+    """    ic.commitText(prefix + value + " ", 1);
+    updateShift();
+    refreshStrip();""",
+    """    ic.commitText(prefix + value + " ", 1);
+    learnFromCursor();
+    updateShift();
+    refreshStrip();""",
+)
+edit(
+    service,
+    """    if (value != null) {
+      composition.pick(value);
+      return;
+    }""",
+    """    if (value != null) {
+      composition.pick(value);
+      learnFromCursor();
+      return;
+    }""",
+)
+edit(
+    service,
+    """    composition.finish();
+    InputConnection ic = getCurrentInputConnection();
+    EditorInfo info = getCurrentInputEditorInfo();
+    if (ic == null || info == null) return;""",
+    """    composition.finish();
+    learnFromCursor();
+    InputConnection ic = getCurrentInputConnection();
+    EditorInfo info = getCurrentInputEditorInfo();
+    if (ic == null || info == null) return;""",
+)
+edit(
+    service,
+    """      String value = dictated(text);
+      if (value.isEmpty()) ic.finishComposingText();
+      else ic.commitText(value, 1);""",
+    """      String value = dictated(text);
+      if (value.isEmpty()) ic.finishComposingText();
+      else {
+        ic.commitText(value, 1);
+        if (learningAllowed() && learnedWords().learnText(settings.language(), value))
+          saveLearned();
+      }""",
+)
+
+# Setting and delete row, next to the next-word toggle, on by default.
+edit(
+    settings,
+    """    toggle(getString(R.string.next_word), "next_word", true);
+    note(
+        getString(R.string.next_word_note));""",
+    """    toggle(getString(R.string.next_word), "next_word", true);
+    note(
+        getString(R.string.next_word_note));
+    toggle(getString(R.string.learn_words), "learn_words", true);
+    note(
+        getString(R.string.learn_words_note));
+    row(
+        getString(R.string.learn_words_clear),
+        "",
+        getString(R.string.learn_words_clear_note),
+        () ->
+            confirm(
+                getString(R.string.learn_words_clear),
+                getString(R.string.learn_words_clear_message),
+                () -> {
+                  getSharedPreferences("learned_words_v1", MODE_PRIVATE)
+                      .edit()
+                      .remove("pairs")
+                      .putLong("version", System.currentTimeMillis())
+                      .apply();
+                  Toast.makeText(this, getString(R.string.learn_words_cleared), Toast.LENGTH_SHORT)
+                      .show();
+                }),
+        false);""",
+)
+
+LEARN_LOCALES = {
+    "values": {
+        "learn_words": "Learn from my typing",
+        "learn_words_note": "Counts which word you usually type after which, only on this phone, to improve next-word suggestions. Nothing is sent anywhere or synced: each phone learns on its own and a new phone starts from zero. Never learns in passwords, private or no-learning fields, email or web addresses. Turning this off stops learning and stops using what was learned, without deleting it.",
+        "learn_words_clear": "Delete learned words",
+        "learn_words_clear_note": "Removes the word pairs learned on this phone",
+        "learn_words_clear_message": "The word pairs learned on this phone will be deleted. Fixed suggestions stay.",
+        "learn_words_cleared": "Learned words deleted",
+    },
+    "values-es": {
+        "learn_words": "Aprender de mi escritura",
+        "learn_words_note": "Cuenta qué palabra sueles escribir tras cuál, solo en este móvil, para mejorar las sugerencias de palabra siguiente. No se manda a ningún sitio ni se sincroniza: cada móvil aprende por su cuenta y un móvil nuevo empieza de cero. Nunca aprende en contraseñas, campos privados o sin aprendizaje, correo ni direcciones web. Apagarlo deja de aprender y de usar lo aprendido, sin borrarlo.",
+        "learn_words_clear": "Borrar lo aprendido",
+        "learn_words_clear_note": "Elimina las parejas de palabras aprendidas en este móvil",
+        "learn_words_clear_message": "Se borrarán las parejas de palabras aprendidas en este móvil. Las sugerencias fijas se quedan.",
+        "learn_words_cleared": "Lo aprendido está borrado",
+    },
+    "values-hu": {
+        "learn_words": "Tanulás az írásomból",
+        "learn_words_note": "Megszámolja, melyik szó után melyiket írod általában, csak ezen a telefonon, hogy javítsa a következő szó javaslatait. Semmit nem küld sehová és nem szinkronizál: minden telefon külön tanul, és egy új telefon nulláról indul. Soha nem tanul jelszavakban, privát vagy tanulásmentes mezőkben, e-mailben vagy webcímekben. Kikapcsolva nem tanul tovább és nem használja a tanultakat, de nem törli őket.",
+        "learn_words_clear": "Tanult szavak törlése",
+        "learn_words_clear_note": "Eltávolítja az ezen a telefonon tanult szópárokat",
+        "learn_words_clear_message": "Az ezen a telefonon tanult szópárok törlődnek. A rögzített javaslatok megmaradnak.",
+        "learn_words_cleared": "A tanult szavak törölve",
+    },
+    "values-de": {
+        "learn_words": "Aus meinem Schreiben lernen",
+        "learn_words_note": "Zählt nur auf diesem Telefon, welches Wort du meist nach welchem schreibst, um die Vorschläge für das nächste Wort zu verbessern. Nichts wird gesendet oder synchronisiert: Jedes Telefon lernt für sich, und ein neues Telefon fängt bei null an. Lernt nie in Passwörtern, privaten oder lernfreien Feldern, E-Mail- oder Webadressen. Ausschalten beendet Lernen und Nutzung des Gelernten, ohne es zu löschen.",
+        "learn_words_clear": "Gelernte Wörter löschen",
+        "learn_words_clear_note": "Entfernt die auf diesem Telefon gelernten Wortpaare",
+        "learn_words_clear_message": "Die auf diesem Telefon gelernten Wortpaare werden gelöscht. Die festen Vorschläge bleiben.",
+        "learn_words_cleared": "Gelernte Wörter gelöscht",
+    },
+    "values-fr": {
+        "learn_words": "Apprendre de ma frappe",
+        "learn_words_note": "Compte, uniquement sur ce téléphone, quel mot vous tapez habituellement après quel autre, pour améliorer les suggestions du mot suivant. Rien n’est envoyé ni synchronisé : chaque téléphone apprend de son côté et un nouveau téléphone repart de zéro. N’apprend jamais dans les mots de passe, les champs privés ou sans apprentissage, les e-mails ou les adresses web. Désactiver arrête l’apprentissage et l’usage de ce qui a été appris, sans l’effacer.",
+        "learn_words_clear": "Effacer les mots appris",
+        "learn_words_clear_note": "Supprime les paires de mots apprises sur ce téléphone",
+        "learn_words_clear_message": "Les paires de mots apprises sur ce téléphone seront effacées. Les suggestions fixes restent.",
+        "learn_words_cleared": "Mots appris effacés",
+    },
+    "values-it": {
+        "learn_words": "Impara da ciò che scrivo",
+        "learn_words_note": "Conta solo su questo telefono quale parola scrivi di solito dopo quale altra, per migliorare i suggerimenti per la parola successiva. Nulla viene inviato o sincronizzato: ogni telefono impara per conto suo e un telefono nuovo riparte da zero. Non impara mai in password, campi privati o senza apprendimento, e-mail o indirizzi web. Disattivarlo ferma l’apprendimento e l’uso di ciò che è stato imparato, senza cancellarlo.",
+        "learn_words_clear": "Cancella le parole imparate",
+        "learn_words_clear_note": "Rimuove le coppie di parole imparate su questo telefono",
+        "learn_words_clear_message": "Le coppie di parole imparate su questo telefono saranno cancellate. I suggerimenti fissi restano.",
+        "learn_words_cleared": "Parole imparate cancellate",
+    },
+    "values-pt-rBR": {
+        "learn_words": "Aprender com a minha escrita",
+        "learn_words_note": "Conta, só neste telemóvel, que palavra você costuma escrever depois de qual, para melhorar as sugestões da próxima palavra. Nada é enviado nem sincronizado: cada telemóvel aprende por si e um telemóvel novo começa do zero. Nunca aprende em senhas, campos privados ou sem aprendizagem, e-mail ou endereços web. Desligar para de aprender e de usar o aprendido, sem o apagar.",
+        "learn_words_clear": "Apagar o aprendido",
+        "learn_words_clear_note": "Remove os pares de palavras aprendidos neste telemóvel",
+        "learn_words_clear_message": "Os pares de palavras aprendidos neste telemóvel serão apagados. As sugestões fixas ficam.",
+        "learn_words_cleared": "O aprendido foi apagado",
+    },
+    "values-pl": {
+        "learn_words": "Ucz się z mojego pisania",
+        "learn_words_note": "Liczy tylko na tym telefonie, jakie słowo zwykle piszesz po jakim, aby ulepszyć podpowiedzi następnego słowa. Nic nie jest wysyłane ani synchronizowane: każdy telefon uczy się osobno, a nowy telefon zaczyna od zera. Nigdy nie uczy się w hasłach, polach prywatnych lub bez uczenia, e-mailach ani adresach internetowych. Wyłączenie zatrzymuje uczenie i używanie nauczonego, bez usuwania go.",
+        "learn_words_clear": "Usuń nauczone słowa",
+        "learn_words_clear_note": "Usuwa pary słów nauczone na tym telefonie",
+        "learn_words_clear_message": "Pary słów nauczone na tym telefonie zostaną usunięte. Stałe podpowiedzi zostają.",
+        "learn_words_cleared": "Nauczone słowa usunięte",
+    },
+    "values-nl": {
+        "learn_words": "Leren van mijn typen",
+        "learn_words_note": "Telt alleen op deze telefoon welk woord je meestal na welk ander typt, om de suggesties voor het volgende woord te verbeteren. Er wordt niets verzonden of gesynchroniseerd: elke telefoon leert apart en een nieuwe telefoon begint vanaf nul. Leert nooit in wachtwoorden, privé- of leervrije velden, e-mail- of webadressen. Uitzetten stopt het leren en het gebruik van het geleerde, zonder het te wissen.",
+        "learn_words_clear": "Geleerde woorden wissen",
+        "learn_words_clear_note": "Verwijdert de op deze telefoon geleerde woordparen",
+        "learn_words_clear_message": "De op deze telefoon geleerde woordparen worden gewist. De vaste suggesties blijven.",
+        "learn_words_cleared": "Geleerde woorden gewist",
+    },
+}
+
+for folder, values in LEARN_LOCALES.items():
+    path = MAIN / "res" / folder / "strings.xml"
+    text = path.read_text(encoding="utf-8")
+    additions = "".join(
+        f'    <string name="{key}">"{values[key]}"</string>\n'
+        for key in (
+            "learn_words",
+            "learn_words_note",
+            "learn_words_clear",
+            "learn_words_clear_note",
+            "learn_words_clear_message",
+            "learn_words_cleared",
+        )
+        if f'name="{key}"' not in text
+    )
+    if additions:
+        if "</resources>" not in text:
+            raise SystemExit(f"PATCH ANCHOR MISSING in {folder}/strings.xml: </resources>")
+        path.write_text(text.replace("</resources>", additions + "</resources>", 1), encoding="utf-8")
+        changed.append(str(path.relative_to(ROOT)))
+
+
 # ---------------------------------------------------------------- privacy doc
 privacy = ROOT / "PRIVACY.md"
 edit(
@@ -1869,7 +2572,27 @@ edit(
     "reads only the latest screenshot from the last few minutes, locally, with no history |",
     "reads only the latest screenshot from the last few minutes, locally, with no history |\n"
     "| Next-word suggestions (fork change) | Fixed word lists per language, locally; "
-    "does not learn from or store typed text |",
+    "optional on-device learning (on by default) counts word pairs in private app "
+    "storage on this phone only, never in password, private or no-learning, email "
+    "or URL fields; nothing is sent or synced, and it can be deleted in settings |",
+)
+
+
+edit(
+    privacy,
+    "analytics or account system. It does not intentionally persist a typing history,\n"
+    "passwords, audio or recognized speech.",
+    "analytics or account system. Apart from the optional learned word-pair counts "
+    "described above, it does not intentionally persist a typing history,\n"
+    "passwords, audio or recognized speech.",
+)
+edit(
+    privacy,
+    "Preferences store settings and recent emoji.",
+    "Preferences store settings and recent emoji. Learned word-pair counts, when "
+    "learning is enabled, are kept in a separate private preferences file on this "
+    "phone only; each phone learns its own, nothing is synced, and the settings "
+    "screen can delete them.",
 )
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
