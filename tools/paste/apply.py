@@ -327,8 +327,9 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
     android.graphics.Bitmap thumb = null;
     if (chosen.text != null) {
       pasteKind = 1;
-      String preview = chosen.text.strip().replaceAll("\\\\s+", " ");
-      title = preview.length() > 40 ? preview.substring(0, 40) : preview;
+      // A lone copied link shows only scheme + host (https://github.com/);
+      // pasteText keeps the full original, so tapping pastes it complete.
+      title = PasteOffer.displayTitle(chosen.text);
       subtitle = chosen.source == null ? null : getString(R.string.paste_from, chosen.source);
     } else {
       pasteKind = chosen == shot ? 3 : 2;

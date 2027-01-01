@@ -42,4 +42,44 @@ public final class PasteOfferTest {
     PasteOffer offer = new PasteOffer();
     assertFalse(offer.accept("clip:9", 0, 90_000, 600_000));
   }
+
+  @Test
+  public void loneLinkShowsOnlySchemeAndHost() {
+    assertEquals(
+        "https://github.com/",
+        PasteOffer.displayTitle("https://github.com/google-gemini/gemini-api-client"));
+    assertEquals(
+        "https://github.com/",
+        PasteOffer.displayTitle("https://github.com/search?q=teclado#resultados"));
+    assertEquals("https://github.com/", PasteOffer.displayTitle("https://github.com"));
+    assertEquals("https://github.com/", PasteOffer.displayTitle("https://github.com/"));
+    assertEquals(
+        "http://www.example.com/",
+        PasteOffer.displayTitle("http://www.example.com/una/ruta/larga"));
+    assertEquals("www.example.com/", PasteOffer.displayTitle("www.example.com/una/ruta"));
+    assertEquals(
+        "https://github.com/", PasteOffer.displayTitle("  https://github.com/owner/repo  "));
+    assertEquals(
+        "https://github.com/", PasteOffer.displayTitle("HTTPS://GitHub.COM/Owner/Repo"));
+    assertEquals(
+        "https://example.com:8443/",
+        PasteOffer.displayTitle("https://user:secret@example.com:8443/ruta"));
+    assertEquals("http://localhost:8080/", PasteOffer.displayTitle("http://localhost:8080/app"));
+    assertEquals("http://[::1]:8080/", PasteOffer.displayTitle("http://[::1]:8080/app"));
+  }
+
+  @Test
+  public void ordinaryTextKeepsThePlainPreview() {
+    assertEquals("hola", PasteOffer.displayTitle("  hola  "));
+    assertEquals("hola qué tal", PasteOffer.displayTitle("hola\n  qué   tal"));
+    // A link inside a sentence is not the whole copy, so it is not shortened to its host.
+    assertEquals(
+        "mira https://github.com/owner/repo",
+        PasteOffer.displayTitle("mira https://github.com/owner/repo"));
+    assertEquals("github.com/owner/repo", PasteOffer.displayTitle("github.com/owner/repo"));
+    assertEquals("http://hola", PasteOffer.displayTitle("http://hola"));
+    String longText = "una frase bastante larga que no cabe entera en la franja";
+    assertEquals(longText.substring(0, 40), PasteOffer.displayTitle(longText));
+    assertNull(PasteOffer.displayTitle(null));
+  }
 }

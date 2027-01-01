@@ -3,6 +3,7 @@ package hu.keyboard.proof;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -52,6 +53,95 @@ final class PasteOffer {
 
   boolean suppressed(String id) {
     return id != null && suppressed.contains(id);
+  }
+
+  /**
+   * Title shown above the keyboard for copied text. A copied link on its own is shown as just
+   * scheme and host (https://github.com/), because the full address never fits and ends in an
+   * ellipsis; tapping still pastes the complete original text, which this never modifies.
+   * Anything else keeps the plain preview: whitespace collapsed, first 40 characters.
+   */
+  static String displayTitle(String text) {
+    if (text == null) return null;
+    String trimmed = text.strip();
+    String url = urlTitle(trimmed);
+    if (url != null) return url;
+    String preview = trimmed.replaceAll("\\s+", " ");
+    return preview.length() > 40 ? preview.substring(0, 40) : preview;
+  }
+
+  /** Scheme + host + "/" for a lone http/https (or www.) link, else null. */
+  private static String urlTitle(String text) {
+    if (text.isEmpty()) return null;
+    for (int i = 0; i < text.length(); i++)
+      if (Character.isWhitespace(text.charAt(i))) return null; // a sentence, not a lone link
+    String lower = text.toLowerCase(Locale.ROOT);
+    String scheme = null;
+    String rest = text;
+    if (lower.startsWith("https://")) {
+      scheme = "https";
+      rest = text.substring(8);
+    } else if (lower.startsWith("http://")) {
+      scheme = "http";
+      rest = text.substring(7);
+    } else if (!lower.startsWith("www.")) {
+      return null;
+    }
+    int end = rest.length();
+    for (int i = 0; i < rest.length(); i++) {
+      char c = rest.charAt(i);
+      if (c == '/' || c == '?' || c == '#') {
+        end = i;
+        break;
+      }
+    }
+    String authority = rest.substring(0, end);
+    int at = authority.lastIndexOf('@');
+    if (at >= 0) authority = authority.substring(at + 1); // never show credentials
+    String host = authority;
+    String port = "";
+    if (authority.startsWith("[")) {
+      int close = authority.indexOf(']');
+      if (close < 0) return null;
+      host = authority.substring(0, close + 1);
+      String tail = authority.substring(close + 1);
+      if (!tail.isEmpty()) {
+        if (!tail.startsWith(":") || !digits(tail.substring(1))) return null;
+        port = tail;
+      }
+      if (!host.substring(1, host.length() - 1).contains(":")) return null;
+    } else {
+      int colon = authority.lastIndexOf(':');
+      if (colon >= 0) {
+        if (!digits(authority.substring(colon + 1))) return null;
+        host = authority.substring(0, colon);
+        port = authority.substring(colon);
+      }
+      if (!validHost(host)) return null;
+    }
+    host = host.toLowerCase(Locale.ROOT);
+    return (scheme == null ? "" : scheme + "://") + host + port + "/";
+  }
+
+  private static boolean digits(String value) {
+    if (value.isEmpty()) return false;
+    for (int i = 0; i < value.length(); i++)
+      if (!Character.isDigit(value.charAt(i))) return false;
+    return true;
+  }
+
+  private static boolean validHost(String host) {
+    if (host.isEmpty() || host.startsWith(".") || host.endsWith(".") || host.contains(".."))
+      return false;
+    boolean dot = false;
+    for (int i = 0; i < host.length(); i++) {
+      char c = host.charAt(i);
+      if (c == '.') dot = true;
+      else if (!Character.isLetterOrDigit(c) && c != '-') return false;
+    }
+    // A lone word after a scheme is a host only if it is localhost; otherwise
+    // require a dot so ordinary text like "http://hola" stays a plain preview.
+    return dot || host.equalsIgnoreCase("localhost");
   }
 
   private void suppress(String id) {
