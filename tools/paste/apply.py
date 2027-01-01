@@ -30,6 +30,25 @@ def edit(path, old, new, count=1, marker=None):
     changed.append(str(path.relative_to(ROOT)))
 
 
+def edit_any(path, variants):
+    """Like edit(), for anchors that differ between the author's latest
+    release tag (what the workflow builds) and their main branch: the strip
+    latch landed on main after v0.8.4-preview was tagged, so change 3 must
+    fit both shapes. First variant whose anchor is present wins; if any
+    variant's replacement is already there, nothing changes."""
+    text = path.read_text(encoding="utf-8")
+    if any(new in text for _, new in variants):
+        return  # already applied, in either shape
+    for old, new in variants:
+        if old in text:
+            path.write_text(text.replace(old, new, 1), encoding="utf-8")
+            changed.append(str(path.relative_to(ROOT)))
+            return
+    raise SystemExit(
+        f"PATCH ANCHOR MISSING in {path.relative_to(ROOT)}: {variants[0][0][:90]!r}"
+    )
+
+
 def copy_new(source, target):
     content = source.read_text(encoding="utf-8")
     if target.exists():
@@ -1563,12 +1582,15 @@ edit(
     "  // True while the window blurs what is behind it; the tint then can be lighter (frosted glass).\n",
     """  // Fork change 3: next-word proposals for when no word is in progress.
   private String[] nextWords = new String[3];
+  // Own latch (the author's stripLatched is only on main, not in the latest
+  // release tag): proposals shown once keep the strip's room while typing.
+  private boolean nextStripLatched;
 
   public void showNextWords(List<String> values) {
     nextWords = new String[3];
     if (values != null)
       for (int i = 0; i < Math.min(3, values.size()); i++) nextWords[i] = values.get(i);
-    if (stripShown && hasNextWords()) stripLatched = true;
+    if (stripShown && hasNextWords()) nextStripLatched = true;
     invalidate();
   }
 
@@ -1588,11 +1610,15 @@ edit(
   // True while the window blurs what is behind it; the tint then can be lighter (frosted glass).
 """,
 )
-edit(
-    view,
-    "    return stripLatched && suggestions.typed().isEmpty() && clipPreview == null;",
-    "    return stripLatched && suggestions.typed().isEmpty() && clipPreview == null && !nextWordMode();",
-)
+# stripHeldOnly() exists only on the author's main (after the v0.8.4-preview
+# tag the workflow builds); where it exists, held room must not count while
+# next-word proposals are the strip's content.
+if "stripHeldOnly" in view.read_text(encoding="utf-8"):
+    edit(
+        view,
+        "    return stripLatched && suggestions.typed().isEmpty() && clipPreview == null;",
+        "    return stripLatched && suggestions.typed().isEmpty() && clipPreview == null && !nextWordMode();",
+    )
 edit(
     view,
     """  public boolean stripVisible() {
@@ -1602,7 +1628,7 @@ edit(
     // Next words are generic lists, so no-personalized-learning fields keep them,
     // and keep the strip's room while typing so the keyboard does not jump.
     if (nextWordMode()) return stripShown;
-    if (privateEditor) return stripShown && stripLatched && !passwordEditor && !emojiSearch;""",
+    if (privateEditor) return stripShown && nextStripLatched && !passwordEditor && !emojiSearch;""",
 )
 edit(
     view,
@@ -1610,6 +1636,7 @@ edit(
     enterLabel = action;""",
     """    suggestions = CompositionSession.Suggestions.NONE;
     nextWords = new String[3];
+    nextStripLatched = false;
     enterLabel = action;""",
 )
 edit(
@@ -1667,16 +1694,20 @@ edit(
                 if (composition != null) {""",
     marker='"next_word".equals(k)',
 )
-edit(
+# Two shapes: the author's main has the strip latch/idle release (added after
+# the v0.8.4-preview tag), the tag the workflow builds does not.
+edit_any(
     service,
-    """  private void refreshStrip() {
+    [
+        (
+            """  private void refreshStrip() {
     if (keyboard == null) return;
     String preview = updatePasteDisplay();
     boolean privateField = !inputViewActive || searching || privateEditor(getCurrentInputEditorInfo());
     keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
     stripHandler.removeCallbacks(releaseStrip);
     if (privateField || !stripEnabled()) keyboard.releaseStripRoom();""",
-    """  private void refreshStrip() {
+            """  private void refreshStrip() {
     if (keyboard == null) return;
     String preview = updatePasteDisplay();
     boolean privateField = !inputViewActive || searching || privateEditor(getCurrentInputEditorInfo());
@@ -1693,6 +1724,27 @@ edit(
         || !stripEnabled()
         || (privateField && !settings.enabled("next_word", true)))
       keyboard.releaseStripRoom();""",
+        ),
+        (
+            """  private void refreshStrip() {
+    if (keyboard == null) return;
+    String preview = updatePasteDisplay();
+    boolean privateField = !inputViewActive || searching || privateEditor(getCurrentInputEditorInfo());
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    applyHeight();
+  }""",
+            """  private void refreshStrip() {
+    if (keyboard == null) return;
+    String preview = updatePasteDisplay();
+    boolean privateField = !inputViewActive || searching || privateEditor(getCurrentInputEditorInfo());
+    // A paste offer owns the strip; next words only fill it when it is free.
+    List<String> next = preview == null ? nextWordSuggestions() : List.of();
+    keyboard.showSuggestions(privateField ? CompositionSession.Suggestions.NONE : shown, preview);
+    keyboard.showNextWords(next);
+    applyHeight();
+  }""",
+        ),
+    ],
 )
 edit(
     service,
