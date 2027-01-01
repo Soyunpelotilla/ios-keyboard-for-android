@@ -2852,7 +2852,8 @@ public final class EmojiSuggestionsTest {
     assertEquals("🎂", EmojiSuggestions.forWord("en", "birthday"));
     assertEquals("☕", EmojiSuggestions.forWord("de", "Kaffee"));
     assertEquals("🎂", EmojiSuggestions.forWord("fr", "anniversaire"));
-    assertNull(EmojiSuggestions.forWord("es", "ordenador"));
+    assertEquals("💻", EmojiSuggestions.forWord("es", "ordenador"));
+    assertNull(EmojiSuggestions.forWord("es", "xqzwkj"));
     assertNull(EmojiSuggestions.forWord("es", ""));
     assertNull(EmojiSuggestions.forWord("es", "hola123"));
     assertNull(EmojiSuggestions.forWord("es", null));
@@ -3200,6 +3201,13 @@ final class DictationPunctuation {
       if (c == '.' && i > 0 && i + 1 < text.length()
           && Character.isDigit(text.charAt(i - 1))
           && Character.isDigit(text.charAt(i + 1))) boundary = false;
+      // A mark glued to what follows is inside a link or a word
+      // ("example.com/a?b=1"), not the end of a sentence.
+      if ((c == '.' || c == '?' || c == '!') && i + 1 < text.length()) {
+        char next = text.charAt(i + 1);
+        if (!Character.isWhitespace(next) && ".?!…\"'”’»)]".indexOf(next) < 0)
+          boundary = false;
+      }
       if (!boundary) {
         i++;
         continue;
