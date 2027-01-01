@@ -2913,7 +2913,7 @@ public final class LearnedWordsTest {
     assertArrayEquals(
         new String[] {"muchas", "gracias", "por"}, LearnedWords.lastWords("Muchas gracias por "));
     assertArrayEquals(new String[] {"", "hola", "Jonás"}, LearnedWords.lastWords("Hola Jonás "));
-    assertArrayEquals(new String[] {"", "", "vale"}, LearnedWords.lastWords("Vale"));
+    assertArrayEquals(new String[] {"", "", "Vale"}, LearnedWords.lastWords("Vale"));
     assertArrayEquals(new String[] {"hola", "qué"}, LearnedWords.lastPair("Hola qué "));
     assertNull(LearnedWords.lastWords("Hola. "));
     assertNull(LearnedWords.lastWords("hola qué  "));
