@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package hu.keyboard.proof;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -8,9 +10,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Fork change 1: remembers, in memory only, which paste offers were already shown, expired or
- * pasted, so closing and reopening the keyboard neither restarts their lifetime nor offers the
- * same content again. Only opaque identities are kept, never the copied content itself.
+ * Fork change 1: remembers which paste offers were already shown, expired or pasted, so closing
+ * and reopening the keyboard, Android killing its process or updating it over the installed copy
+ * neither restarts their lifetime nor offers old content again. The service persists only the
+ * encoded state below: SHA-256 identities and expiry times, never the copied content itself.
  */
 final class PasteOffer {
   private static final int MAX_REMEMBERED = 32;
@@ -53,6 +56,75 @@ final class PasteOffer {
 
   boolean suppressed(String id) {
     return id != null && suppressed.contains(id);
+  }
+
+  /** Opaque identity for persistence: a SHA-256 hash, never the copied content. */
+  static String identity(String kind, String value) {
+    try {
+      byte[] digest =
+          MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+      StringBuilder out = new StringBuilder(kind).append(':');
+      for (byte b : digest) out.append(String.format(Locale.ROOT, "%02x", b));
+      return out.toString();
+    } catch (Exception unavailable) {
+      return kind + ":" + Integer.toHexString(value.hashCode()) + ":" + value.length();
+    }
+  }
+
+  /**
+   * Real copy time for a clipboard candidate. Android exposes it through
+   * ClipDescription.getTimestamp() since API 26 (this app requires API 33), so a clip copied
+   * hours ago stays old even when first seen after an update. A missing or implausible timestamp
+   * is never treated as a fresh copy unless the clipboard listener actually observed the change;
+   * otherwise only a previously persisted sighting time is reused, and an unknown pre-existing
+   * clip gets 0, which is already expired.
+   */
+  static long clipEventAt(long clipTimestamp, long seenAt, boolean fromListener, long now) {
+    if (clipTimestamp > 0 && clipTimestamp <= now + 60_000) return clipTimestamp;
+    if (fromListener) return now;
+    return seenAt > 0 ? seenAt : 0;
+  }
+
+  /** Whether a timestamp is a plausible Android clipboard copy time. */
+  static boolean validClipTimestamp(long clipTimestamp, long now) {
+    return clipTimestamp > 0 && clipTimestamp <= now + 60_000;
+  }
+
+  /**
+   * Encodes only identities and expiry times for private persistence across process death and
+   * updates. No copied text, image URI or screenshot URI is included: identities are hashes.
+   */
+  String encode() {
+    StringBuilder out = new StringBuilder("v1");
+    for (Map.Entry<String, Long> entry : expiryById.entrySet())
+      out.append("\nE ").append(entry.getKey()).append(' ').append(entry.getValue());
+    for (String id : suppressed) out.append("\nS ").append(id);
+    return out.toString();
+  }
+
+  /** Restores encode() output, ignoring malformed lines instead of failing the keyboard. */
+  void restore(String encoded) {
+    expiryById.clear();
+    suppressed.clear();
+    if (encoded == null) return;
+    for (String line : encoded.split("\n")) {
+      String[] parts = line.trim().split(" ");
+      if (parts.length == 3 && "E".equals(parts[0]) && validId(parts[1])) {
+        try {
+          expiryById.put(parts[1], Long.parseLong(parts[2]));
+        } catch (NumberFormatException ignored) {
+          // A corrupt expiry must not revive or break an offer.
+        }
+      } else if (parts.length == 2 && "S".equals(parts[0]) && validId(parts[1])) {
+        suppressed.add(parts[1]);
+      }
+    }
+    trim();
+    while (suppressed.size() > MAX_REMEMBERED) suppressed.remove(suppressed.iterator().next());
+  }
+
+  private static boolean validId(String id) {
+    return id != null && id.matches("[A-Za-z0-9:_-]+");
   }
 
   /**

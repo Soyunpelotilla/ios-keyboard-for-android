@@ -43,6 +43,61 @@ public final class PasteOfferTest {
     assertFalse(offer.accept("clip:9", 0, 90_000, 600_000));
   }
 
+
+  @Test
+  public void persistedStateSurvivesRestartWithoutStoringContent() {
+    String id = PasteOffer.identity("clip", "synthetic copied words");
+    assertFalse(id.contains("synthetic"));
+    PasteOffer beforeRestart = new PasteOffer();
+    assertTrue(beforeRestart.accept(id, 1_000, 90_000, 1_000));
+    String encoded = beforeRestart.encode();
+    assertFalse(encoded.contains("synthetic"));
+
+    PasteOffer afterRestart = new PasteOffer();
+    afterRestart.restore(encoded);
+    // Same identity and original expiry: reopening late does not restart the 90 seconds.
+    assertTrue(afterRestart.accept(id, 80_000, 90_000, 80_000));
+    assertFalse(afterRestart.accept(id, 91_000, 90_000, 91_000));
+
+    PasteOffer afterAnotherRestart = new PasteOffer();
+    afterAnotherRestart.restore(afterRestart.encode());
+    assertFalse(afterAnotherRestart.accept(id, 92_000, 90_000, 92_000));
+    // A genuinely new copy is still offered after the restart.
+    assertTrue(afterAnotherRestart.accept("clip:new", 92_000, 90_000, 92_000));
+  }
+
+  @Test
+  public void consumedContentStaysSuppressedAfterRestart() {
+    PasteOffer beforeRestart = new PasteOffer();
+    assertTrue(beforeRestart.accept("clip:pasted", 1_000, 90_000, 1_000));
+    beforeRestart.consume("clip:pasted");
+
+    PasteOffer afterRestart = new PasteOffer();
+    afterRestart.restore(beforeRestart.encode());
+    assertFalse(afterRestart.accept("clip:pasted", 2_000, 90_000, 2_000));
+  }
+
+  @Test
+  public void oldOrUnknownPreexistingClipIsNotTreatedAsFresh() {
+    long now = 10_000_000;
+    // Android's real copy timestamp wins, even when first seen after an update.
+    assertEquals(1_000, PasteOffer.clipEventAt(1_000, 0, false, now));
+    PasteOffer offer = new PasteOffer();
+    assertFalse(
+        offer.accept(
+            "clip:old", PasteOffer.clipEventAt(1_000, 0, false, now), 90_000, now));
+
+    // No timestamp and no observed change: unknown age means already expired.
+    assertEquals(0, PasteOffer.clipEventAt(0, 0, false, now));
+    assertFalse(offer.accept("clip:unknown", PasteOffer.clipEventAt(0, 0, false, now), 90_000, now));
+
+    // A persisted sighting is reused; an observed change or a recent real timestamp is fresh.
+    assertEquals(now - 5_000, PasteOffer.clipEventAt(0, now - 5_000, false, now));
+    assertEquals(now, PasteOffer.clipEventAt(0, 0, true, now));
+    assertEquals(now - 5_000, PasteOffer.clipEventAt(now - 5_000, 0, false, now));
+    assertTrue(offer.accept("clip:fresh", now - 5_000, 90_000, now));
+  }
+
   @Test
   public void loneLinkShowsOnlySchemeAndHost() {
     assertEquals(

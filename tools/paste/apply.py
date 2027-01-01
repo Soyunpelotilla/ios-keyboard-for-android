@@ -104,6 +104,9 @@ edit(
     """  // Fork change 1: paste offers for copied text, copied images and recent screenshots.
   private static final long CLIP_LIFETIME_MS = 90_000, SHOT_LIFETIME_MS = 300_000;
   private final PasteOffer pasteOffer = new PasteOffer();
+  private android.content.SharedPreferences pastePrefs;
+  private boolean pasteStateLoaded;
+  private String pasteStateSaved;
   private String clipSeenId, clipSource;
   private long clipSeenAt;
   private int pasteKind; // 0 none, 1 text, 2 copied image, 3 screenshot
@@ -170,7 +173,37 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
   }
 
   private static String identity(String kind, String value) {
-    return kind + ":" + Integer.toHexString(value.hashCode()) + ":" + value.length();
+    return PasteOffer.identity(kind, value);
+  }
+
+  /**
+   * Loads the private paste-offer memory once: hashed identities and times only, never copied
+   * text or image URIs. It survives updating over the installed keyboard and process death, so
+   * an old clip is not treated as freshly copied after either.
+   */
+  private void loadPasteState() {
+    if (pasteStateLoaded) return;
+    pasteStateLoaded = true;
+    pastePrefs = getSharedPreferences("paste_offer_v1", MODE_PRIVATE);
+    pasteOffer.restore(pastePrefs.getString("state", null));
+    clipSeenId = pastePrefs.getString("clip_id", null);
+    clipSeenAt = pastePrefs.getLong("clip_at", 0);
+    pasteStateSaved = pasteOffer.encode() + "|" + clipSeenId + "|" + clipSeenAt;
+  }
+
+  /** Persists hashed identities/times only, and only when they actually changed. */
+  private void savePasteState() {
+    loadPasteState();
+    String state = pasteOffer.encode();
+    String saved = state + "|" + clipSeenId + "|" + clipSeenAt;
+    if (saved.equals(pasteStateSaved)) return;
+    pasteStateSaved = saved;
+    pastePrefs
+        .edit()
+        .putString("state", state)
+        .putString("clip_id", clipSeenId)
+        .putLong("clip_at", clipSeenAt)
+        .commit();
   }
 
   /** Label of the app being typed in, when a copy happens with the keyboard open there. */
@@ -189,9 +222,13 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
   }
 
   /**
-   * Reads the clipboard only when offers are enabled. A genuine clip change fixes the copy time
-   * and, if the keyboard is open in the app copied from, its label; merely reopening the keyboard
-   * keeps the original time and never revives pasted or expired content.
+   * Reads the clipboard only when offers are enabled. Android's real copy timestamp
+   * (ClipDescription.getTimestamp(), API 26+, and this app requires API 33) decides freshness,
+   * so a clip copied hours ago is already expired when first seen after an update or process
+   * death. A genuine observed change fixes the time and, if the keyboard is open in the app
+   * copied from, its label; merely reopening or enabling the setting never revives old, pasted
+   * or expired content. If a device reports no timestamp, only an observed change or a persisted
+   * sighting counts as fresh; an unknown pre-existing clip is treated as expired.
    */
   private ClipCandidate readClipCandidate(boolean fromListener) {
     if (clipboard == null || !settings.enabled("clipboard_suggest", false)) return null;
@@ -214,11 +251,23 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
         candidate.mime = images[0];
         candidate.id = identity("image", candidate.uri + "|" + candidate.mime);
       }
-      if (fromListener || !candidate.id.equals(clipSeenId)) {
+      loadPasteState();
+      long now = System.currentTimeMillis();
+      long clipTimestamp = description.getTimestamp();
+      boolean sameClip = candidate.id.equals(clipSeenId);
+      boolean recopied =
+          PasteOffer.validClipTimestamp(clipTimestamp, now) && clipTimestamp > clipSeenAt;
+      if (fromListener || !sameClip || recopied) {
         clipSeenId = candidate.id;
-        clipSeenAt = System.currentTimeMillis();
+        clipSeenAt =
+            PasteOffer.clipEventAt(
+                clipTimestamp, sameClip && !recopied ? clipSeenAt : 0, fromListener, now);
         clipSource = fromListener && inputViewActive ? editorLabel() : null;
-        if (fromListener) pasteOffer.forget(candidate.id);
+        // A real new copy (observed, or proved by a newer/recent Android timestamp after the
+        // process was dead) may offer the same content again. An unknown-age pre-existing clip
+        // keeps any suppression and gets eventAt 0, so accept() expires it instead of reviving it.
+        if (fromListener || clipSeenAt > 0) pasteOffer.forget(candidate.id);
+        savePasteState();
       }
       candidate.eventAt = clipSeenAt;
       candidate.source = clipSource;
@@ -315,6 +364,7 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
         clipOk && shotOk ? (shot.eventAt > clip.eventAt ? shot : clip)
             : clipOk ? clip : shotOk ? shot : null;
     if (chosen == null) {
+      savePasteState();
       clearPasteCurrent();
       return null;
     }
@@ -341,6 +391,7 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
       thumb = thumbnail(chosen.id, chosen.uri);
     }
     keyboard.setPasteDisplay(title, subtitle, thumb);
+    savePasteState();
     return title;
   }
 
@@ -383,6 +434,7 @@ new_pick = """    InputConnection ic = getCurrentInputConnection();
     }
     if (done) {
       pasteOffer.consume(pasteId);
+      savePasteState();
       clearPasteCurrent();
     }
     refreshStrip();"""
@@ -536,7 +588,7 @@ edit(
 LOCALES = {
     "values": {
         "offer_clipboard": "Offer copied text and images",
-        "suggestions_note": "Tap a suggestion to insert it with a space. If clipboard offers are enabled, recently copied text or an image can be pasted from the strip. No clipboard history is stored, and what you already pasted is not offered again.",
+        "suggestions_note": "Tap a suggestion to insert it with a space. If clipboard offers are enabled, recently copied text or an image can be pasted from the strip. No clipboard history or copied content is stored; only a hash and time are remembered so old or already pasted content is not offered again.",
         "paste_from": "Paste from %1$s",
         "paste_photo": "Photo",
         "paste_image": "Paste image",
@@ -546,7 +598,7 @@ LOCALES = {
     },
     "values-es": {
         "offer_clipboard": "Ofrecer texto e imágenes copiados",
-        "suggestions_note": "Toca una sugerencia para insertarla con un espacio. Si se activa, el texto o la imagen que acabas de copiar se puede pegar desde la franja. No se guarda historial y lo ya pegado no vuelve a salir.",
+        "suggestions_note": "Toca una sugerencia para insertarla con un espacio. Si se activa, el texto o la imagen que acabas de copiar se puede pegar desde la franja. No se guarda historial ni lo copiado; solo una huella y la hora para que lo viejo o ya pegado no vuelva a salir.",
         "paste_from": "Pegar desde %1$s",
         "paste_photo": "Foto",
         "paste_image": "Pegar imagen",
@@ -556,7 +608,7 @@ LOCALES = {
     },
     "values-hu": {
         "offer_clipboard": "Másolt szöveg és kép felajánlása",
-        "suggestions_note": "Koppints egy javaslatra a szóközzel való beillesztéshez. Bekapcsolva a frissen másolt szöveg vagy kép a sávból beilleszthető. Nincs előzmény, és a már beillesztett tartalom nem jelenik meg újra.",
+        "suggestions_note": "Koppints egy javaslatra a szóközzel való beillesztéshez. Bekapcsolva a frissen másolt szöveg vagy kép a sávból beilleszthető. Nincs előzmény vagy másolt tartalom tárolva; csak egy lenyomat és időpont marad meg, hogy a régi vagy már beillesztett tartalom ne jelenjen meg újra.",
         "paste_from": "Beillesztés innen: %1$s",
         "paste_photo": "Fotó",
         "paste_image": "Kép beillesztése",
@@ -566,7 +618,7 @@ LOCALES = {
     },
     "values-de": {
         "offer_clipboard": "Kopierten Text und Bilder anbieten",
-        "suggestions_note": "Tippe auf einen Vorschlag, um ihn mit Leerzeichen einzufügen. Bei aktivierter Zwischenablage kann frisch kopierter Text oder ein Bild aus der Leiste eingefügt werden. Es wird kein Verlauf gespeichert, und Eingefügtes wird nicht erneut angeboten.",
+        "suggestions_note": "Tippe auf einen Vorschlag, um ihn mit Leerzeichen einzufügen. Bei aktivierter Zwischenablage kann frisch kopierter Text oder ein Bild aus der Leiste eingefügt werden. Es werden kein Verlauf und keine kopierten Inhalte gespeichert; nur ein Hash und die Zeit bleiben, damit Altes oder Eingefügtes nicht erneut angeboten wird.",
         "paste_from": "Einfügen aus %1$s",
         "paste_photo": "Foto",
         "paste_image": "Bild einfügen",
@@ -576,7 +628,7 @@ LOCALES = {
     },
     "values-fr": {
         "offer_clipboard": "Proposer le texte et les images copiés",
-        "suggestions_note": "Touchez une suggestion pour l’insérer avec une espace. Si activé, le texte ou l’image copiés à l’instant peuvent être collés depuis la barre. Aucun historique n’est conservé et ce qui a déjà été collé ne réapparaît pas.",
+        "suggestions_note": "Touchez une suggestion pour l’insérer avec une espace. Si activé, le texte ou l’image copiés à l’instant peuvent être collés depuis la barre. Aucun historique ni contenu copié n’est conservé ; seuls une empreinte et l’heure sont retenus pour que l’ancien ou le déjà collé ne réapparaisse pas.",
         "paste_from": "Coller depuis %1$s",
         "paste_photo": "Photo",
         "paste_image": "Coller l’image",
@@ -586,7 +638,7 @@ LOCALES = {
     },
     "values-it": {
         "offer_clipboard": "Proponi testo e immagini copiati",
-        "suggestions_note": "Tocca un suggerimento per inserirlo con uno spazio. Se attivato, il testo o l’immagine appena copiati possono essere incollati dalla barra. Nessuna cronologia viene salvata e ciò che hai già incollato non viene riproposto.",
+        "suggestions_note": "Tocca un suggerimento per inserirlo con uno spazio. Se attivato, il testo o l’immagine appena copiati possono essere incollati dalla barra. Non vengono salvati cronologia né contenuti copiati; restano solo un’impronta e l’ora, così ciò che è vecchio o già incollato non viene riproposto.",
         "paste_from": "Incolla da %1$s",
         "paste_photo": "Foto",
         "paste_image": "Incolla immagine",
@@ -596,7 +648,7 @@ LOCALES = {
     },
     "values-pt-rBR": {
         "offer_clipboard": "Sugerir texto e imagens copiados",
-        "suggestions_note": "Toque em uma sugestão para inseri-la com um espaço. Se ativado, o texto ou a imagem recém-copiados podem ser colados pela barra. Não há histórico e o que já foi colado não aparece de novo.",
+        "suggestions_note": "Toque em uma sugestão para inseri-la com um espaço. Se ativado, o texto ou a imagem recém-copiados podem ser colados pela barra. Não há histórico nem conteúdo copiado guardado; ficam só uma impressão digital e a hora para o antigo ou já colado não aparecer de novo.",
         "paste_from": "Colar de %1$s",
         "paste_photo": "Foto",
         "paste_image": "Colar imagem",
@@ -606,7 +658,7 @@ LOCALES = {
     },
     "values-pl": {
         "offer_clipboard": "Proponuj skopiowany tekst i obrazy",
-        "suggestions_note": "Dotknij podpowiedzi, aby wstawić ją ze spacją. Po włączeniu tej opcji świeżo skopiowany tekst lub obraz można wkleić z paska. Historia nie jest zapisywana, a wklejona treść nie pojawia się ponownie.",
+        "suggestions_note": "Dotknij podpowiedzi, aby wstawić ją ze spacją. Po włączeniu tej opcji świeżo skopiowany tekst lub obraz można wkleić z paska. Historia ani skopiowana treść nie są zapisywane; zostaje tylko odcisk i czas, aby stara lub wklejona treść nie pojawiała się ponownie.",
         "paste_from": "Wklej z %1$s",
         "paste_photo": "Zdjęcie",
         "paste_image": "Wklej obraz",
@@ -616,7 +668,7 @@ LOCALES = {
     },
     "values-nl": {
         "offer_clipboard": "Gekopieerde tekst en afbeeldingen aanbieden",
-        "suggestions_note": "Tik op een suggestie om die met een spatie in te voegen. Indien ingeschakeld kan net gekopieerde tekst of een afbeelding vanuit de balk worden geplakt. Er wordt geen geschiedenis bewaard en wat al geplakt is, verschijnt niet opnieuw.",
+        "suggestions_note": "Tik op een suggestie om die met een spatie in te voegen. Indien ingeschakeld kan net gekopieerde tekst of een afbeelding vanuit de balk worden geplakt. Er worden geen geschiedenis of gekopieerde inhoud bewaard; alleen een hash en tijd blijven, zodat oud of al geplakt materiaal niet opnieuw verschijnt.",
         "paste_from": "Plakken vanuit %1$s",
         "paste_photo": "Foto",
         "paste_image": "Afbeelding plakken",
@@ -3356,7 +3408,9 @@ privacy = ROOT / "PRIVACY.md"
 edit(
     privacy,
     "| Optional clipboard suggestion | Reads the Android clipboard locally; off by default |",
-    "| Optional clipboard suggestion | Reads the Android clipboard locally; off by default |\n"
+    "| Optional clipboard suggestion | Reads the Android clipboard locally; off by default. "
+    "Only hashed identities and copy/expiry times are remembered privately so old or "
+    "already pasted content is not offered again after an update; no copied content is stored |\n"
     "| Optional recent-screenshot offer (fork change) | Photo permission only when enabled; "
     "reads only the latest screenshot from the last few minutes, locally, with no history |",
 )
