@@ -4988,13 +4988,13 @@ edit(
     enter_key,
     """  static boolean searchIcon(int imeOptions, boolean searching) {""",
     """  // Visual tweak: iOS-sized magnifying glass and mode-key label, in the
-  // board's 1179-unit coordinates. The glass spans about 53 units across
-  // (circle plus handle), as the iOS original, not the earlier 76.
-  static final float SEARCH_ICON_CENTER = -6.5f;
-  static final float SEARCH_ICON_RADIUS = 22;
-  static final float SEARCH_ICON_HANDLE_FROM = 8.5f;
-  static final float SEARCH_ICON_HANDLE_TO = 25;
-  static final float SEARCH_ICON_STROKE = 4.8f;
+  // board's 1179-unit coordinates. The glass spans about 50 units across
+  // (circle plus handle), not the earlier 76.
+  static final float SEARCH_ICON_CENTER = -6;
+  static final float SEARCH_ICON_RADIUS = 20.5f;
+  static final float SEARCH_ICON_HANDLE_FROM = 8;
+  static final float SEARCH_ICON_HANDLE_TO = 23.5f;
+  static final float SEARCH_ICON_STROKE = 4.5f;
   static final float MODE_LABEL_SIZE = 52;
 
   static boolean searchIcon(int imeOptions, boolean searching) {""",
@@ -5035,7 +5035,7 @@ edit(
     """  @Test public void searchGlassAndModeLabelMatchIosSizes() {
     float span = EnterKey.SEARCH_ICON_HANDLE_TO
         - (EnterKey.SEARCH_ICON_CENTER - EnterKey.SEARCH_ICON_RADIUS);
-    assertTrue(span >= 51 && span <= 56);
+    assertTrue(span >= 48 && span <= 54);
     assertTrue(EnterKey.SEARCH_ICON_STROKE < 6.5f);
     assertTrue(EnterKey.MODE_LABEL_SIZE > 42 && EnterKey.MODE_LABEL_SIZE <= 56);
   }
