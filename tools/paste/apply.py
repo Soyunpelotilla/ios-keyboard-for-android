@@ -125,25 +125,9 @@ edit(
     """    if (root != null) showLetters(true);
     clipChanged();""",
     """    if (root != null) showLetters(true);
-    // One paste offer per copy: a fresh opening is a new session, so content
-    // already shown in an earlier one is not offered again. Restarting the
-    // same editor (switching fields, rotating) keeps the current session.
     loadPasteState();
-    if (!restarting) pasteOffer.beginSession();
     refreshStrip();""",
 )
-# Closing the keyboard ends the paste-offer session: what was shown and not
-# pasted does not come back on the next opening, since Android never reports
-# a paste made outside the keyboard.
-edit(
-    service,
-    "  public void onFinishInputView(boolean finishing) {",
-    """  public void onFinishInputView(boolean finishing) {
-    loadPasteState();
-    pasteOffer.closeSession();
-    savePasteState();""",
-)
-
 old_clip_block = '''  private String readClipboardText() {
     if (clipboard == null) return null;
     try {
@@ -409,8 +393,6 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
       thumb = thumbnail(chosen.id, chosen.uri);
     }
     keyboard.setPasteDisplay(title, subtitle, thumb);
-    // Shown in this session: closing without pasting will not offer it again.
-    pasteOffer.markShown(chosen.id);
     savePasteState();
     return title;
   }
@@ -618,7 +600,7 @@ edit(
 LOCALES = {
     "values": {
         "offer_clipboard": "Offer copied text and images",
-        "suggestions_note": "Tap a suggestion to insert it with a space. If clipboard offers are enabled, recently copied text or an image can be pasted from the strip. No clipboard history or copied content is stored; only a hash and time are remembered so old, already shown or already pasted content is not offered again.",
+        "suggestions_note": "Tap a suggestion to insert it with a space. If clipboard offers are enabled, recently copied text or an image can be pasted from the strip. No clipboard history or copied content is stored; only a hash and time are remembered so old or already pasted content is not offered again.",
         "paste_from": "Paste from %1$s",
         "paste_photo": "Photo",
         "paste_image": "Paste image",
@@ -628,7 +610,7 @@ LOCALES = {
     },
     "values-es": {
         "offer_clipboard": "Ofrecer texto e imágenes copiados",
-        "suggestions_note": "Toca una sugerencia para insertarla con un espacio. Si se activa, el texto o la imagen que acabas de copiar se puede pegar desde la franja. No se guarda historial ni lo copiado; solo una huella y la hora para que lo viejo, ya mostrado o ya pegado no vuelva a salir.",
+        "suggestions_note": "Toca una sugerencia para insertarla con un espacio. Si se activa, el texto o la imagen que acabas de copiar se puede pegar desde la franja. No se guarda historial ni lo copiado; solo una huella y la hora para que lo viejo o ya pegado no vuelva a salir.",
         "paste_from": "Pegar desde %1$s",
         "paste_photo": "Foto",
         "paste_image": "Pegar imagen",
@@ -638,7 +620,7 @@ LOCALES = {
     },
     "values-hu": {
         "offer_clipboard": "Másolt szöveg és kép felajánlása",
-        "suggestions_note": "Koppints egy javaslatra a szóközzel való beillesztéshez. Bekapcsolva a frissen másolt szöveg vagy kép a sávból beilleszthető. Nincs előzmény vagy másolt tartalom tárolva; csak egy lenyomat és időpont marad meg, hogy a régi, már mutatott vagy már beillesztett tartalom ne jelenjen meg újra.",
+        "suggestions_note": "Koppints egy javaslatra a szóközzel való beillesztéshez. Bekapcsolva a frissen másolt szöveg vagy kép a sávból beilleszthető. Nincs előzmény vagy másolt tartalom tárolva; csak egy lenyomat és időpont marad meg, hogy a régi vagy már beillesztett tartalom ne jelenjen meg újra.",
         "paste_from": "Beillesztés innen: %1$s",
         "paste_photo": "Fotó",
         "paste_image": "Kép beillesztése",
@@ -648,7 +630,7 @@ LOCALES = {
     },
     "values-de": {
         "offer_clipboard": "Kopierten Text und Bilder anbieten",
-        "suggestions_note": "Tippe auf einen Vorschlag, um ihn mit Leerzeichen einzufügen. Bei aktivierter Zwischenablage kann frisch kopierter Text oder ein Bild aus der Leiste eingefügt werden. Es werden kein Verlauf und keine kopierten Inhalte gespeichert; nur ein Hash und die Zeit bleiben, damit Altes, Gezeigtes oder Eingefügtes nicht erneut angeboten wird.",
+        "suggestions_note": "Tippe auf einen Vorschlag, um ihn mit Leerzeichen einzufügen. Bei aktivierter Zwischenablage kann frisch kopierter Text oder ein Bild aus der Leiste eingefügt werden. Es werden kein Verlauf und keine kopierten Inhalte gespeichert; nur ein Hash und die Zeit bleiben, damit Altes oder Eingefügtes nicht erneut angeboten wird.",
         "paste_from": "Einfügen aus %1$s",
         "paste_photo": "Foto",
         "paste_image": "Bild einfügen",
@@ -658,7 +640,7 @@ LOCALES = {
     },
     "values-fr": {
         "offer_clipboard": "Proposer le texte et les images copiés",
-        "suggestions_note": "Touchez une suggestion pour l’insérer avec une espace. Si activé, le texte ou l’image copiés à l’instant peuvent être collés depuis la barre. Aucun historique ni contenu copié n’est conservé ; seuls une empreinte et l’heure sont retenus pour que l’ancien, le déjà affiché ou le déjà collé ne réapparaisse pas.",
+        "suggestions_note": "Touchez une suggestion pour l’insérer avec une espace. Si activé, le texte ou l’image copiés à l’instant peuvent être collés depuis la barre. Aucun historique ni contenu copié n’est conservé ; seuls une empreinte et l’heure sont retenus pour que l’ancien ou le déjà collé ne réapparaisse pas.",
         "paste_from": "Coller depuis %1$s",
         "paste_photo": "Photo",
         "paste_image": "Coller l’image",
@@ -668,7 +650,7 @@ LOCALES = {
     },
     "values-it": {
         "offer_clipboard": "Proponi testo e immagini copiati",
-        "suggestions_note": "Tocca un suggerimento per inserirlo con uno spazio. Se attivato, il testo o l’immagine appena copiati possono essere incollati dalla barra. Non vengono salvati cronologia né contenuti copiati; restano solo un’impronta e l’ora, così ciò che è vecchio, già mostrato o già incollato non viene riproposto.",
+        "suggestions_note": "Tocca un suggerimento per inserirlo con uno spazio. Se attivato, il testo o l’immagine appena copiati possono essere incollati dalla barra. Non vengono salvati cronologia né contenuti copiati; restano solo un’impronta e l’ora, così ciò che è vecchio o già incollato non viene riproposto.",
         "paste_from": "Incolla da %1$s",
         "paste_photo": "Foto",
         "paste_image": "Incolla immagine",
@@ -678,7 +660,7 @@ LOCALES = {
     },
     "values-pt-rBR": {
         "offer_clipboard": "Sugerir texto e imagens copiados",
-        "suggestions_note": "Toque em uma sugestão para inseri-la com um espaço. Se ativado, o texto ou a imagem recém-copiados podem ser colados pela barra. Não há histórico nem conteúdo copiado guardado; ficam só uma impressão digital e a hora para o antigo, já mostrado ou já colado não aparecer de novo.",
+        "suggestions_note": "Toque em uma sugestão para inseri-la com um espaço. Se ativado, o texto ou a imagem recém-copiados podem ser colados pela barra. Não há histórico nem conteúdo copiado guardado; ficam só uma impressão digital e a hora para o antigo ou já colado não aparecer de novo.",
         "paste_from": "Colar de %1$s",
         "paste_photo": "Foto",
         "paste_image": "Colar imagem",
@@ -688,7 +670,7 @@ LOCALES = {
     },
     "values-pl": {
         "offer_clipboard": "Proponuj skopiowany tekst i obrazy",
-        "suggestions_note": "Dotknij podpowiedzi, aby wstawić ją ze spacją. Po włączeniu tej opcji świeżo skopiowany tekst lub obraz można wkleić z paska. Historia ani skopiowana treść nie są zapisywane; zostaje tylko odcisk i czas, aby stara, pokazana lub wklejona treść nie pojawiała się ponownie.",
+        "suggestions_note": "Dotknij podpowiedzi, aby wstawić ją ze spacją. Po włączeniu tej opcji świeżo skopiowany tekst lub obraz można wkleić z paska. Historia ani skopiowana treść nie są zapisywane; zostaje tylko odcisk i czas, aby stara lub wklejona treść nie pojawiała się ponownie.",
         "paste_from": "Wklej z %1$s",
         "paste_photo": "Zdjęcie",
         "paste_image": "Wklej obraz",
@@ -698,7 +680,7 @@ LOCALES = {
     },
     "values-nl": {
         "offer_clipboard": "Gekopieerde tekst en afbeeldingen aanbieden",
-        "suggestions_note": "Tik op een suggestie om die met een spatie in te voegen. Indien ingeschakeld kan net gekopieerde tekst of een afbeelding vanuit de balk worden geplakt. Er worden geen geschiedenis of gekopieerde inhoud bewaard; alleen een hash en tijd blijven, zodat oud, al getoond of al geplakt materiaal niet opnieuw verschijnt.",
+        "suggestions_note": "Tik op een suggestie om die met een spatie in te voegen. Indien ingeschakeld kan net gekopieerde tekst of een afbeelding vanuit de balk worden geplakt. Er worden geen geschiedenis of gekopieerde inhoud bewaard; alleen een hash en tijd blijven, zodat oud of al geplakt materiaal niet opnieuw verschijnt.",
         "paste_from": "Plakken vanuit %1$s",
         "paste_photo": "Foto",
         "paste_image": "Afbeelding plakken",
@@ -806,6 +788,7 @@ edit(
     if (imeMode && privateEditor) {
       c.save();
       c.translate(127.5f, 2436);""",
+    marker="if (deleteSlideActive) drawDeleteSlider(c, dark);",
 )
 edit(
     view,
@@ -3441,7 +3424,7 @@ edit(
     "| Optional clipboard suggestion | Reads the Android clipboard locally; off by default |",
     "| Optional clipboard suggestion | Reads the Android clipboard locally; off by default. "
     "Only hashed identities and copy/expiry times are remembered privately so old or "
-    "already shown or pasted content is not offered again after an update; no copied content is stored |\n"
+    "already pasted content is not offered again after an update; no copied content is stored |\n"
     "| Optional recent-screenshot offer (fork change) | Photo permission only when enabled; "
     "reads only the latest screenshot from the last few minutes, locally, with no history |",
 )
@@ -5799,7 +5782,7 @@ edit(
       c.translate(127.5f, 2436);
       unsquash(c, 0, 0, 0.9f);
       stroke(4);""",
-    marker="c.translate(127.5f, 2436);\n      unsquash(c, 0, 0, 0.9f);",
+    marker="c.translate(bottomIconX(127.5f), 2436);\n      unsquash(c, 0, 0, 0.9f);",
 )
 edit(
     view,
@@ -5810,7 +5793,7 @@ edit(
     c.save();
     c.translate(127.5f, 2436);
     unsquash(c, 0, 0, 0.9f);""",
-    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(127.5f, 2436);\n    unsquash(c, 0, 0, 0.9f);",
+    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), 2436);\n    unsquash(c, 0, 0, 0.9f);",
 )
 edit(
     view,
@@ -5825,7 +5808,7 @@ edit(
       c.drawCircle(1051, 2433, 56, paint);
       c.restore();
       paint.clearShadowLayer();""",
-    marker="unsquash(c, 1051, 2433, 0.9f);",
+    marker="unsquash(c, bottomIconX(1051), 2433, 0.9f);",
 )
 edit(
     view,
@@ -5836,7 +5819,7 @@ edit(
     c.translate(1051, 2433);
     unsquash(c, 0, 0, 0.9f);
     // Supplied microphone glyph, drawn as""",
-    marker="c.translate(1051, 2433);\n    unsquash(c, 0, 0, 0.9f);",
+    marker="c.translate(bottomIconX(1051), 2433);\n    unsquash(c, 0, 0, 0.9f);",
 )
 
 # Accent popup: corners and letters.
@@ -5888,6 +5871,162 @@ edit(
     "        Math.min(width() * 96f / 1179f,\n"
     "            getResources().getDisplayMetrics().heightPixels * 0.06f));",
     marker="getResources().getDisplayMetrics().heightPixels * 0.06f",
+)
+
+
+
+# Suggestions as before: quoted typed word on the left, accented correction
+# in the centre and the next candidate filling the third slot. The test
+# confidences must clear the known-word accent margin (0.1) in float:
+# 0.9f - 0.8f is just under it, so the correction never fired.
+edit(
+    composition_test,
+    'new CompositionSession.Candidate("estás", 0.9f, true),',
+    'new CompositionSession.Candidate("estás", 0.95f, true),',
+    marker='new CompositionSession.Candidate("estás", 0.95f, true)',
+)
+
+# Landscape like the official iPhone photo: the board no longer stretches
+# across the whole width. Keys sit in a centred board at 80% of the width
+# with side margins of keyboard background, the board is taller (52% of
+# the screen height), the blue Search/return key narrows with the board,
+# 123 stays at the left of the bottom row, space stays centred, and the
+# emoji and microphone sit outside the keys at the bottom corners.
+# Portrait is untouched: fraction 1, same transform, same touch mapping.
+edit(
+    enter_key,
+    "  static float glyphScale(float boardHeight) {",
+    """  /** Landscape board width as a fraction of the screen, as on iOS. */
+  static final float LANDSCAPE_BOARD_FRACTION = 0.80f;
+  /** Landscape board height cap as a fraction of the screen height. */
+  static final float LANDSCAPE_HEIGHT_FRACTION = 0.52f;
+
+  static float glyphScale(float boardHeight) {""",
+    marker="LANDSCAPE_BOARD_FRACTION",
+)
+edit(
+    enter_test,
+    "    assertEquals(6.5f, EnterKey.cornerRadiusX(26, 0.25f), 0.001f);",
+    """    assertEquals(6.5f, EnterKey.cornerRadiusX(26, 0.25f), 0.001f);
+    // Landscape board inset like iOS: side margins, taller than the old cap.
+    assertTrue(EnterKey.LANDSCAPE_BOARD_FRACTION > 0.7f
+        && EnterKey.LANDSCAPE_BOARD_FRACTION < 0.9f);
+    assertTrue(EnterKey.LANDSCAPE_HEIGHT_FRACTION > 0.44f);""",
+    marker="LANDSCAPE_HEIGHT_FRACTION > 0.44f",
+)
+edit(
+    view,
+    """  private float squash() {
+    if (!imeMode) return 1;
+    boolean landscape =
+        getResources().getConfiguration().orientation
+            == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    return landscape ? boardHeight : 1;
+  }""",
+    """  private boolean landscape() {
+    return imeMode
+        && getResources().getConfiguration().orientation
+            == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+  }
+
+  /** Board width fraction: inset with side margins in landscape, full in portrait. */
+  private float boardFraction() {
+    return landscape() ? EnterKey.LANDSCAPE_BOARD_FRACTION : 1;
+  }
+
+  /** Bottom-corner icon centre in board coordinates, at the screen corner in landscape. */
+  private float bottomIconX(float portraitX) {
+    float fx = boardFraction();
+    if (fx >= 1) return portraitX;
+    float margin = W * (1 - fx) / 2;
+    return ((portraitX < W / 2 ? 64 : W - 64) - margin) / fx;
+  }
+
+  private float squash() {
+    // Divided by the board fraction so corner radii, drawn in board
+    // coordinates, land round on screen after the horizontal inset.
+    return landscape() ? boardHeight / boardFraction() : 1;
+  }""",
+    marker="private float boardFraction()",
+)
+edit(
+    view,
+    """  private void unsquash(Canvas c, float cx, float cy, float extra) {
+    float bh = squash();
+    if (bh >= 1 || bh <= 0) return;
+    float g = EnterKey.glyphScale(bh) * extra;
+    c.translate(cx, cy);
+    c.scale(g, g / bh);
+    c.translate(-cx, -cy);
+  }""",
+    """  private void unsquash(Canvas c, float cx, float cy, float extra) {
+    float bh = landscape() ? boardHeight : 1;
+    if (bh >= 1 || bh <= 0) return;
+    float g = EnterKey.glyphScale(bh) * extra;
+    c.translate(cx, cy);
+    c.scale(g / boardFraction(), g / bh);
+    c.translate(-cx, -cy);
+  }""",
+    marker="c.scale(g / boardFraction(), g / bh);",
+)
+edit(
+    view,
+    """    c.translate(0, shiftY + H * (1 - boardHeight));
+    c.scale(1, boardHeight);""",
+    """    float fx = boardFraction();
+    if (fx < 1) {
+      // Keyboard background across the full width, behind the side margins.
+      drawingBoard = true;
+      fill(BOARD);
+      float topUnits = emojiSearch ? PANEL_TOP : 1652 - (stripVisible() ? STRIP : 0);
+      float topScreen = shiftY + H * (1 - boardHeight) + topUnits * boardHeight;
+      drawSurface(c, topScreen, shiftY + H, paint.getColor(), isDark(), emojiSearch, 34, 34);
+      drawingBoard = false;
+    }
+    c.translate(W * (1 - fx) / 2, shiftY + H * (1 - boardHeight));
+    c.scale(fx, boardHeight);""",
+    marker="c.scale(fx, boardHeight);",
+)
+edit(
+    view,
+    "    float x = e.getX(index) / scale,",
+    "    float x = (e.getX(index) / scale - W * (1 - boardFraction()) / 2) / boardFraction(),",
+    marker="W * (1 - boardFraction()) / 2) / boardFraction()",
+)
+edit(
+    view,
+    "      c.translate(127.5f, 2436);",
+    "      c.translate(bottomIconX(127.5f), 2436);",
+    marker="c.translate(bottomIconX(127.5f), 2436);\n      unsquash",
+)
+edit(
+    view,
+    "  private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(127.5f, 2436);",
+    "  private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), 2436);",
+    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), 2436);",
+)
+edit(
+    view,
+    "      unsquash(c, 1051, 2433, 0.9f);\n      c.drawCircle(1051, 2433, 56, paint);",
+    "      unsquash(c, bottomIconX(1051), 2433, 0.9f);\n"
+    "      c.drawCircle(bottomIconX(1051), 2433, 56, paint);",
+    marker="c.drawCircle(bottomIconX(1051), 2433, 56, paint);",
+)
+edit(
+    view,
+    "    c.translate(1051, 2433);",
+    "    c.translate(bottomIconX(1051), 2433);",
+    marker="c.translate(bottomIconX(1051), 2433);",
+)
+edit(
+    service,
+    "    return Math.min(wanted, Math.round(getResources().getDisplayMetrics().heightPixels * 0.44f));",
+    """    boolean landscape =
+        getResources().getConfiguration().orientation
+            == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    float cap = landscape ? EnterKey.LANDSCAPE_HEIGHT_FRACTION : 0.44f;
+    return Math.min(wanted, Math.round(getResources().getDisplayMetrics().heightPixels * cap));""",
+    marker="EnterKey.LANDSCAPE_HEIGHT_FRACTION : 0.44f",
 )
 
 

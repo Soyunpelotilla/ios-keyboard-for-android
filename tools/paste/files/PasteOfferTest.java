@@ -38,69 +38,40 @@ public final class PasteOfferTest {
   }
 
   @Test
-  public void shownOnceIsNotOfferedOnTheNextOpening() {
+  public void reopeningOffersAgainUntilItExpires() {
     PasteOffer offer = new PasteOffer();
-    offer.beginSession();
-    // First opening where it can appear: offered, and offered again while still open.
-    assertTrue(offer.accept("clip:once", 1_000, 90_000, 1_000));
-    offer.markShown("clip:once");
-    assertTrue(offer.accept("clip:once", 1_000, 90_000, 2_000));
-    // Closing without pasting ends it: reopening does not offer the same copy again,
-    // even though it has not expired, because it may have been pasted elsewhere.
-    offer.closeSession();
-    offer.beginSession();
-    assertFalse(offer.accept("clip:once", 1_000, 90_000, 3_000));
-    // A new copy is offered normally in the new session.
-    assertTrue(offer.accept("clip:new", 3_000, 90_000, 3_000));
-    offer.markShown("clip:new");
-    // Copying the same content again on purpose is a new copy and is offered again.
-    offer.forget("clip:once");
-    assertTrue(offer.accept("clip:once", 4_000, 90_000, 4_000));
+    // Every opening offers the recent copy again, as before, until the original expiry.
+    assertTrue(offer.accept("clip:again", 1_000, 90_000, 1_000));
+    assertTrue(offer.accept("clip:again", 1_000, 90_000, 30_000));
+    assertTrue(offer.accept("clip:again", 1_000, 90_000, 90_999));
+    assertFalse(offer.accept("clip:again", 1_000, 90_000, 91_000));
+    assertFalse(offer.accept("clip:again", 1_000, 90_000, 92_000));
+    // A new copy is offered normally, and copying the same content again on purpose too.
+    assertTrue(offer.accept("clip:new", 92_000, 90_000, 92_000));
+    offer.forget("clip:again");
+    assertTrue(offer.accept("clip:again", 93_000, 90_000, 93_000));
   }
 
   @Test
-  public void seenButNeverShownMayStillAppearLater() {
+  public void screenshotIsOfferedAgainOnTheNextOpening() {
     PasteOffer offer = new PasteOffer();
-    offer.beginSession();
-    // Seen in a field that cannot take it, so never marked shown.
-    assertTrue(offer.accept("image:1", 1_000, 90_000, 1_000));
-    offer.closeSession();
-    offer.beginSession();
-    // First session where it can actually appear: still offered, once.
-    assertTrue(offer.accept("image:1", 1_000, 90_000, 2_000));
-    offer.markShown("image:1");
-    offer.closeSession();
-    offer.beginSession();
-    assertFalse(offer.accept("image:1", 1_000, 90_000, 3_000));
+    assertTrue(offer.accept("shot:again", 10_000, 300_000, 10_000));
+    assertTrue(offer.accept("shot:again", 10_000, 300_000, 120_000));
+    assertFalse(offer.accept("shot:again", 10_000, 300_000, 310_000));
+    assertTrue(offer.accept("shot:next", 310_000, 300_000, 310_000));
   }
 
   @Test
-  public void shownScreenshotIsNotOfferedOnTheNextOpening() {
-    PasteOffer offer = new PasteOffer();
-    offer.beginSession();
-    assertTrue(offer.accept("shot:once", 10_000, 300_000, 10_000));
-    offer.markShown("shot:once");
-    offer.closeSession();
-    offer.beginSession();
-    assertFalse(offer.accept("shot:once", 10_000, 300_000, 20_000));
-    assertTrue(offer.accept("shot:next", 20_000, 300_000, 20_000));
-  }
-
-  @Test
-  public void shownOnceStaysGoneAfterRestart() {
+  public void shownOfferStillReturnsAfterRestartUntilExpiry() {
     PasteOffer beforeRestart = new PasteOffer();
-    beforeRestart.beginSession();
     assertTrue(beforeRestart.accept("clip:shown", 1_000, 90_000, 1_000));
-    beforeRestart.markShown("clip:shown");
     String encoded = beforeRestart.encode();
     assertFalse(encoded.contains("shown text"));
 
-    // Process death while the keyboard was open: the next opening is a new session.
     PasteOffer afterRestart = new PasteOffer();
     afterRestart.restore(encoded);
-    afterRestart.beginSession();
-    assertFalse(afterRestart.accept("clip:shown", 1_000, 90_000, 2_000));
-    assertTrue(afterRestart.accept("clip:fresh", 2_000, 90_000, 2_000));
+    assertTrue(afterRestart.accept("clip:shown", 1_000, 90_000, 30_000));
+    assertFalse(afterRestart.accept("clip:shown", 1_000, 90_000, 91_000));
   }
 
   @Test
