@@ -5110,26 +5110,29 @@ edit(
 )
 
 # ---------------------------------------------------------------- visual tweak: microphone
-# Jonás compared the microphone with current iOS: there the capsule is
-# filled white even at rest, with only the open arc and the short foot as
-# thin outline; here the capsule was hollow until dictation started. The
-# capsule now fills with the icon ink (black on light, white on the dark
-# board, through fill(Color.BLACK)) at the same place and size, and the
-# arc/foot stroke thins a touch. Listening keeps its disc and slightly
-# larger capsule. Dictation behaviour is untouched, as is the outline
-# microphone in the emoji panel's category row.
+# Jonás supplied the Eva Icons "mic" glyph and asked for it in place of
+# the main microphone, white on a transparent ground. The geometry below
+# adapts that icon (Eva Icons, Copyright (c) 2018 Akveo, MIT License;
+# https://github.com/akveo/eva-icons) to Canvas shapes at the same place
+# and a similar size: a filled rounded capsule, an open arc band below
+# and a horizontal foot, all in the icon ink (black on light, white on
+# the dark board, through fill(Color.BLACK)), with no background drawn.
+# Listening keeps its disc and shows the same glyph a touch larger.
+# Dictation behaviour is untouched, as is the outline microphone in the
+# emoji panel's category row.
 
 edit(
     enter_key,
     "  static final float MODE_LABEL_SIZE = 52;\n",
     """  static final float MODE_LABEL_SIZE = 52;
-  // Microphone glyph, same board coordinates: filled capsule at rest.
-  static final float MIC_CAPSULE_HALF_WIDTH = 12;
-  static final float MIC_CAPSULE_TOP = -39;
-  static final float MIC_CAPSULE_BOTTOM = 14;
-  static final float MIC_STROKE = 4.2f;
+  // Main microphone glyph (Eva Icons "mic", Akveo, MIT License), board
+  // coordinates: 56 wide, 80 tall, centred on the dictation spot.
+  static final float MIC_ICON_HALF_WIDTH = 28;
+  static final float MIC_ICON_TOP = -40;
+  static final float MIC_ICON_BOTTOM = 40;
+  static final float MIC_LISTENING_SCALE = 1.08f;
 """,
-    marker="MIC_CAPSULE_HALF_WIDTH",
+    marker="MIC_ICON_HALF_WIDTH",
 )
 edit(
     view,
@@ -5138,36 +5141,51 @@ edit(
       c.drawRoundRect(new RectF(-14.4f, -41.4f, 14.4f, 16.4f), 14.4f, 14.4f, paint);
     }
     stroke(4.8f);
-    c.drawRoundRect(new RectF(-12, -39, 12, 14), 13, 13, paint);""",
-    """    // Like current iOS, the capsule is filled even at rest; only the open
-    // arc and the short foot below stay thin outline.
+    c.drawRoundRect(new RectF(-12, -39, 12, 14), 13, 13, paint);
+    Path p = new Path();
+    p.moveTo(-25, -7);
+    p.lineTo(-25, 6);
+    p.cubicTo(-25, 42, 25, 42, 25, 6);
+    p.lineTo(25, -7);
+    c.drawPath(p, paint);
+    c.drawLine(0, 31, 0, 40, paint);
+    c.drawLine(-17, 40, 17, 40, paint);""",
+    """    // Eva Icons "mic" (Copyright (c) 2018 Akveo, MIT License), drawn as
+    // filled Canvas shapes in the icon ink on a transparent ground:
+    // black on the light board, white on the dark one.
     fill(Color.BLACK);
-    float micHalf = listening ? 14.4f : EnterKey.MIC_CAPSULE_HALF_WIDTH;
+    if (listening) {
+      c.scale(EnterKey.MIC_LISTENING_SCALE, EnterKey.MIC_LISTENING_SCALE);
+    }
+    c.drawRoundRect(new RectF(-16, EnterKey.MIC_ICON_TOP, 16, 12), 16, 16, paint);
+    Path micArc = new Path();
+    micArc.moveTo(EnterKey.MIC_ICON_HALF_WIDTH, -4);
+    micArc.arcTo(new RectF(-28, -32, 28, 24), 0, 180, false);
+    micArc.arcTo(new RectF(-20, -24, 20, 16), 180, -180, false);
+    micArc.close();
+    c.drawPath(micArc, paint);
+    c.drawCircle(-24, -4, 4, paint);
+    c.drawCircle(24, -4, 4, paint);
+    c.drawRect(-4, 16, 4, 32, paint);
     c.drawRoundRect(
-        new RectF(
-            -micHalf,
-            listening ? -41.4f : EnterKey.MIC_CAPSULE_TOP,
-            micHalf,
-            listening ? 16.4f : EnterKey.MIC_CAPSULE_BOTTOM),
-        micHalf,
-        micHalf,
-        paint);
-    stroke(EnterKey.MIC_STROKE);""",
-    marker="EnterKey.MIC_CAPSULE_HALF_WIDTH",
+        new RectF(-12.44f, 32, 12.44f, EnterKey.MIC_ICON_BOTTOM),
+        3.56f,
+        3.56f,
+        paint);""",
+    marker="EnterKey.MIC_ICON_HALF_WIDTH",
 )
 edit(
     enter_test,
     "  private static final int WEB =\n",
-    """  @Test public void microphoneCapsuleMatchesIosSize() {
-    assertEquals(24, EnterKey.MIC_CAPSULE_HALF_WIDTH * 2, 0);
-    assertEquals(
-        53, EnterKey.MIC_CAPSULE_BOTTOM - EnterKey.MIC_CAPSULE_TOP, 0);
-    assertTrue(EnterKey.MIC_STROKE < 4.8f);
+    """  @Test public void microphoneIconMatchesEvaSize() {
+    assertEquals(56, EnterKey.MIC_ICON_HALF_WIDTH * 2, 0);
+    assertEquals(80, EnterKey.MIC_ICON_BOTTOM - EnterKey.MIC_ICON_TOP, 0);
+    assertTrue(EnterKey.MIC_LISTENING_SCALE > 1);
   }
 
   private static final int WEB =
 """,
-    marker="microphoneCapsuleMatchesIosSize",
+    marker="microphoneIconMatchesEvaSize",
 )
 
 # ---------------------------------------------------------------- visual tweak: suggestion gray
@@ -5184,8 +5202,8 @@ edit(
 
 edit(
     enter_key,
-    "  static final float MIC_STROKE = 4.2f;\n",
-    """  static final float MIC_STROKE = 4.2f;
+    "  static final float MIC_LISTENING_SCALE = 1.08f;\n",
+    """  static final float MIC_LISTENING_SCALE = 1.08f;
   // Advised words in the strip, gray like current iOS, same size.
   static final int SUGGESTION_GRAY_DARK = 0xff98989f;
   static final int SUGGESTION_GRAY_LIGHT = 0xff6c6c72;
