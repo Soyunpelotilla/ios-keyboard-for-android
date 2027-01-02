@@ -6204,6 +6204,126 @@ edit(
 )
 
 
+# ---------------------------------------------------------------- visual tweak: Settings search glass
+# Jonás compared the system Settings search with current iOS: there the blue
+# key is the magnifying glass, but his POCO's Settings declares Done, so the
+# key read "Listo". Only that field changes its drawing: the system Settings
+# app (HyperOS/MIUI Settings keeps the com.android.settings package, and
+# stock Android's Settings search lives in com.android.settings.intelligence)
+# with a single-line text field whose action is Done draws the same glass as
+# Search. The tap still performs Done exactly as before; only the drawing
+# changes. Done everywhere else keeps its label, and Search, Go, email, the
+# suggestion strip and both orientations are untouched.
+
+edit(
+    enter_key,
+    """  static boolean searchIcon(int imeOptions, boolean searching) {
+    if (searching) return true;
+    if ((imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return false;
+    return (imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEARCH;
+  }""",
+    """  static boolean searchIcon(int imeOptions, boolean searching) {
+    if (searching) return true;
+    if ((imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return false;
+    return (imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEARCH;
+  }
+
+  /**
+   * Visual tweak: true for the system Settings search field, which declares
+   * Done ("Listo") where iOS draws the magnifying glass. HyperOS/MIUI
+   * Settings keeps the com.android.settings package; stock Android's
+   * Settings search lives in com.android.settings.intelligence. Only a
+   * single-line text field whose action is Done counts, so other Settings
+   * fields and Done everywhere else keep their label.
+   */
+  static boolean settingsSearch(String packageName, int imeOptions, int inputType) {
+    if (!"com.android.settings".equals(packageName)
+        && !"com.android.settings.intelligence".equals(packageName)) return false;
+    if ((imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return false;
+    if ((imeOptions & EditorInfo.IME_MASK_ACTION) != EditorInfo.IME_ACTION_DONE) return false;
+    return (inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
+        && (inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0;
+  }
+
+  /** The magnifying glass for Search, and for Settings search declaring Done. */
+  static boolean searchIcon(
+      int imeOptions, int inputType, String packageName, boolean searching) {
+    return searchIcon(imeOptions, searching)
+        || settingsSearch(packageName, imeOptions, inputType);
+  }""",
+    marker="settingsSearch",
+)
+# Service: pass the field's package and type so Settings search gets the
+# glass; the editor action performed on tap is unchanged.
+edit(
+    service,
+    """      keyboard.setSearchEnter(
+          EnterKey.searchIcon(info == null ? 0 : info.imeOptions, searching));""",
+    """      keyboard.setSearchEnter(
+          EnterKey.searchIcon(
+              info == null ? 0 : info.imeOptions,
+              info == null ? 0 : info.inputType,
+              info == null ? null : info.packageName,
+              searching));""",
+    marker="info.packageName,\n              searching));",
+)
+edit(
+    enter_test,
+    "  private static final int WEB =\n",
+    """  @Test public void settingsSearchDrawsTheMagnifyingGlass() {
+    // His POCO's Settings search declares Done; iOS draws the glass there.
+    assertTrue(
+        EnterKey.settingsSearch("com.android.settings", EditorInfo.IME_ACTION_DONE, TEXT));
+    assertTrue(
+        EnterKey.settingsSearch(
+            "com.android.settings.intelligence", EditorInfo.IME_ACTION_DONE, TEXT));
+    assertTrue(
+        EnterKey.searchIcon(
+            EditorInfo.IME_ACTION_DONE, TEXT, "com.android.settings", false));
+    // Search itself still draws the glass, in any app.
+    assertTrue(
+        EnterKey.searchIcon(
+            EditorInfo.IME_ACTION_SEARCH, TEXT, "com.example.other", false));
+  }
+
+  @Test public void doneElsewhereKeepsItsLabel() {
+    // Done outside Settings keeps "Listo"; other Settings actions untouched.
+    assertFalse(
+        EnterKey.settingsSearch("com.example.other", EditorInfo.IME_ACTION_DONE, TEXT));
+    assertFalse(EnterKey.settingsSearch(null, EditorInfo.IME_ACTION_DONE, TEXT));
+    assertFalse(
+        EnterKey.settingsSearch("com.android.settings", EditorInfo.IME_ACTION_SEARCH, TEXT));
+    assertFalse(
+        EnterKey.settingsSearch("com.android.settings", EditorInfo.IME_ACTION_GO, TEXT));
+    assertFalse(
+        EnterKey.settingsSearch("com.android.settings", EditorInfo.IME_ACTION_SEND, TEXT));
+    assertFalse(
+        EnterKey.settingsSearch("com.android.settings", EditorInfo.IME_ACTION_NEXT, TEXT));
+    assertFalse(
+        EnterKey.settingsSearch(
+            "com.android.settings",
+            EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_ENTER_ACTION,
+            TEXT));
+    // Multi-line and non-text Settings fields are not the search field.
+    assertFalse(
+        EnterKey.settingsSearch(
+            "com.android.settings",
+            EditorInfo.IME_ACTION_DONE,
+            TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE));
+    assertFalse(
+        EnterKey.settingsSearch(
+            "com.android.settings", EditorInfo.IME_ACTION_DONE, InputType.TYPE_CLASS_NUMBER));
+    assertFalse(
+        EnterKey.searchIcon(
+            EditorInfo.IME_ACTION_DONE, TEXT, "com.example.other", false));
+  }
+
+  private static final int WEB =
+""",
+    marker="settingsSearchDrawsTheMagnifyingGlass",
+)
+
+
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
     print(" -", name)
