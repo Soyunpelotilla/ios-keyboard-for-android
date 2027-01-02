@@ -6136,6 +6136,74 @@ edit(
 )
 
 
+# Landscape board lower, like the official photo: portrait reserves the
+# strip below the bottom row (2346..2556) for the emoji/microphone, but in
+# landscape those icons sit beside the row, so that reserve was dead space
+# under the keys and the whole board rode high. Drop the landscape board by
+# most of that reserve, cropping the empty area at the window bottom.
+# Portrait and the emoji panel keep their exact position; touch follows.
+edit(
+    enter_key,
+    "  static final float LANDSCAPE_ICON_Y = 2280f;",
+    """  static final float LANDSCAPE_ICON_Y = 2280f;
+  /** Landscape board drop in board units, into the empty below-row reserve. */
+  static final float LANDSCAPE_DROP = 150f;""",
+    marker="LANDSCAPE_DROP = 150f",
+)
+edit(
+    enter_test,
+    """    assertTrue(EnterKey.LANDSCAPE_ICON_Y > 2214f
+        && EnterKey.LANDSCAPE_ICON_Y < 2346f);""",
+    """    assertTrue(EnterKey.LANDSCAPE_ICON_Y > 2214f
+        && EnterKey.LANDSCAPE_ICON_Y < 2346f);
+    // Board dropped like the official: only a small margin (60 units)
+    // remains under the bottom row instead of the portrait reserve (210).
+    assertEquals(60f, 2556f - 2346f - EnterKey.LANDSCAPE_DROP, 0.001f);""",
+    marker="2556f - 2346f - EnterKey.LANDSCAPE_DROP",
+)
+edit(
+    view,
+    """  /** Bottom icon centre height: bottom-row level in landscape, as before in portrait. */
+  private float bottomIconY(float portraitY) {
+    return landscape() ? EnterKey.LANDSCAPE_ICON_Y : portraitY;
+  }""",
+    """  /** Bottom icon centre height: bottom-row level in landscape, as before in portrait. */
+  private float bottomIconY(float portraitY) {
+    return landscape() ? EnterKey.LANDSCAPE_ICON_Y : portraitY;
+  }
+
+  /** Landscape board drop in pre-scale units; zero in portrait and emoji search. */
+  private float boardDrop() {
+    return landscape() && !emojiSearch ? EnterKey.LANDSCAPE_DROP * boardHeight : 0;
+  }""",
+    marker="private float boardDrop()",
+)
+edit(
+    view,
+    """      float topScreen = shiftY + H * (1 - boardHeight) + topUnits * boardHeight;
+      drawSurface(c, topScreen, shiftY + H, paint.getColor(), isDark(), emojiSearch, 34, 34);""",
+    """      float topScreen = shiftY + H * (1 - boardHeight) + boardDrop() + topUnits * boardHeight;
+      drawSurface(c, topScreen, shiftY + H + boardDrop(), paint.getColor(), isDark(), emojiSearch, 34, 34);""",
+    marker="shiftY + H + boardDrop()",
+)
+edit(
+    view,
+    "    c.translate(W * (1 - fx) / 2, shiftY + H * (1 - boardHeight));",
+    "    c.translate(W * (1 - fx) / 2, shiftY + H * (1 - boardHeight) + boardDrop());",
+    marker="H * (1 - boardHeight) + boardDrop());",
+)
+edit(
+    view,
+    """    float x = (e.getX(index) / scale - W * (1 - boardFraction()) / 2) / boardFraction(),
+        screenY = e.getY(index) / scale,
+        y = (screenY - shiftY - H * (1 - boardHeight)) / boardHeight;""",
+    """    float x = (e.getX(index) / scale - W * (1 - boardFraction()) / 2) / boardFraction(),
+        screenY = e.getY(index) / scale,
+        y = (screenY - shiftY - H * (1 - boardHeight) - boardDrop()) / boardHeight;""",
+    marker="H * (1 - boardHeight) - boardDrop()) / boardHeight",
+)
+
+
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
     print(" -", name)
