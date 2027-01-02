@@ -125,6 +125,11 @@ final class IosKeyboardFeatures {
       while (end > 0 && text.charAt(end - 1) == ' ') end--;
     }
     if (end == 0) return null;
+    // A trailing date is ordinary text, not a subtraction. Check it before
+    // scanning suffixes, or "2027-01-02" would offer the tail "01-02".
+    if (text.substring(0, end).matches("(?s).*(?:^|[\\s(])\\d{4}-\\d{2}-\\d{2}")
+        || text.substring(0, end).matches("(?s).*(?:^|[\\s(])\\d{2}[-/]\\d{2}[-/]\\d{4}"))
+      return null;
     int floor = Math.max(0, end - 48);
     for (int start = floor; start < end; start++) {
       char first = text.charAt(start);

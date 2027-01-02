@@ -68,6 +68,8 @@ public final class IosKeyboardFeaturesTest {
     assertNull(IosKeyboardFeatures.mathSuggestion("hola", false));
     assertNull(IosKeyboardFeatures.mathSuggestion("tengo 5", false));
     assertNull(IosKeyboardFeatures.mathSuggestion("2027-01-02", false));
+    assertNull(IosKeyboardFeatures.mathSuggestion("queda el 2027-01-02", false));
+    assertNull(IosKeyboardFeatures.mathSuggestion("queda el 02/01/2027", false));
     assertNull(IosKeyboardFeatures.mathSuggestion("2/0", false));
     assertNull(IosKeyboardFeatures.mathSuggestion("2+", false));
     assertNull(IosKeyboardFeatures.mathSuggestion("", false));
