@@ -565,6 +565,7 @@ edit(
   }
 
   private int stripSlotAt(float x, float y) {""",
+    marker="private void drawPaste(Canvas c, boolean dark, RectF cell)",
 )
 
 # ---------------------------------------------------------------- settings
@@ -991,6 +992,7 @@ edit(
 
   /** iPhone-style callout above a pressed character key. */
   private void drawKeyPreview(Canvas c, Key k, boolean dark) {''',
+    marker="private void drawDeleteSlider(Canvas c, boolean dark)",
 )
 edit(
     view,
@@ -5645,6 +5647,415 @@ edit(
   public void correctionAndImmediateUndo() {""",
     marker="learnedFrequentWordTakesCentreAndIsNotCorrectedAway",
 )
+
+
+# Landscape: the board is capped at 44% of the screen height, so on a wide
+# phone the portrait board coordinates are squeezed vertically (boardHeight
+# well under 1) and every glyph and icon came out flattened into an oval.
+# Keys stay wide rectangles, as on an iPhone in landscape, but letters, icons
+# and corner radii are counter-scaled so they keep their shape. Portrait has
+# boardHeight 1 and draws exactly as before; touch geometry is untouched, so
+# what is painted is still what is tapped.
+edit(
+    enter_key,
+    "  static final float EMAIL_CHEVRON_STROKE = 5.5f;\n",
+    """  static final float EMAIL_CHEVRON_STROKE = 5.5f;
+
+  /**
+   * Landscape glyph compensation: how much to shrink a letter or icon in
+   * board coordinates so that, counter-scaled vertically by the board
+   * squash, it lands at a readable size inside its wide, short key. No
+   * squash (portrait) means no change at all.
+   */
+  static float glyphScale(float boardHeight) {
+    if (!(boardHeight > 0) || boardHeight >= 1) return 1;
+    return (float) (Math.sqrt(boardHeight) * 0.82);
+  }
+
+  /** Corner radius across the board, narrowed so corners stay round on screen. */
+  static float cornerRadiusX(float radius, float boardHeight) {
+    return radius * Math.min(1, Math.max(0, boardHeight));
+  }
+""",
+    marker="static float glyphScale(float boardHeight)",
+)
+edit(
+    enter_test,
+    "  @Test public void searchAndGoHideTheKeyboard() {",
+    """  @Test public void landscapeGlyphsKeepTheirShape() {
+    // Portrait: no squash, no compensation, corners exactly as drawn.
+    assertEquals(1, EnterKey.glyphScale(1), 0);
+    assertEquals(1, EnterKey.glyphScale(1.2f), 0);
+    assertEquals(26, EnterKey.cornerRadiusX(26, 1), 0);
+    // A wide phone in landscape squashes the board to about a quarter: the
+    // glyph shrinks in board coordinates so its counter-scaled height still
+    // fits the short key, and corner radii narrow to stay round on screen.
+    float glyph = EnterKey.glyphScale(0.25f);
+    assertTrue(glyph > 0.35f && glyph < 0.45f);
+    assertTrue(EnterKey.glyphScale(0.5f) > glyph);
+    assertEquals(6.5f, EnterKey.cornerRadiusX(26, 0.25f), 0.001f);
+  }
+
+  @Test public void searchAndGoHideTheKeyboard() {""",
+    marker="landscapeGlyphsKeepTheirShape",
+)
+
+# View helpers: counter-scale around a centre so the total transform for a
+# glyph is uniform, whatever the board squash.
+edit(
+    view,
+    "  private void drawBoard(Canvas c) {",
+    """  /** Vertical squash of the board: 1 in portrait, well under 1 in landscape. */
+  private float squash() {
+    return imeMode ? boardHeight : 1;
+  }
+
+  /**
+   * Counter-scales the next glyph or icon around (cx, cy) so it is not
+   * flattened by the landscape board squash. A no-op in portrait.
+   */
+  private void unsquash(Canvas c, float cx, float cy) {
+    unsquash(c, cx, cy, 1);
+  }
+
+  private void unsquash(Canvas c, float cx, float cy, float extra) {
+    float bh = squash();
+    if (bh >= 1 || bh <= 0) return;
+    float g = EnterKey.glyphScale(bh) * extra;
+    c.translate(cx, cy);
+    c.scale(g, g / bh);
+    c.translate(-cx, -cy);
+  }
+
+  private void drawBoard(Canvas c) {""",
+    marker="private void unsquash(Canvas c, float cx, float cy, float extra)",
+)
+
+# Board surface: separate corner extents across and down the board, so the
+# top and bottom corners stay round instead of stretching into an oval.
+edit(
+    view,
+    """  static void drawSurface(Canvas c, float top, float bottom, int tint, boolean dark, boolean joined) {
+    Path outline = new Path();
+    float shoulder = joined ? 0 : 86;
+    outline.moveTo(shoulder, top);
+    outline.cubicTo(shoulder * .32f, top, 0, top + shoulder * .28f, 0, top + shoulder * 1.24f);
+    outline.lineTo(0, bottom - 208);
+    outline.cubicTo(0, bottom - 67, 37, bottom, 144, bottom);
+    outline.lineTo(W - 144, bottom);
+    outline.cubicTo(W - 37, bottom, W, bottom - 67, W, bottom - 208);
+    outline.lineTo(W, top + shoulder * 1.24f);
+    outline.cubicTo(W, top + shoulder * .28f, W - shoulder * .32f, top, W - shoulder, top);""",
+    """  static void drawSurface(
+      Canvas c, float top, float bottom, int tint, boolean dark, boolean joined,
+      float shoulderX, float shoulderY) {
+    Path outline = new Path();
+    float sx = joined ? 0 : shoulderX, sy = joined ? 0 : shoulderY;
+    outline.moveTo(sx, top);
+    outline.cubicTo(sx * .32f, top, 0, top + sy * .28f, 0, top + sy * 1.24f);
+    outline.lineTo(0, bottom - 208 * sy / 86);
+    outline.cubicTo(0, bottom - 67 * sy / 86, 37 * sx / 86, bottom, 144 * sx / 86, bottom);
+    outline.lineTo(W - 144 * sx / 86, bottom);
+    outline.cubicTo(
+        W - 37 * sx / 86, bottom, W, bottom - 67 * sy / 86, W, bottom - 208 * sy / 86);
+    outline.lineTo(W, top + sy * 1.24f);
+    outline.cubicTo(W, top + sy * .28f, W - sx * .32f, top, W - sx, top);""",
+    marker="float shoulderX, float shoulderY",
+)
+edit(
+    view,
+    "    drawSurface(c, top, H, paint.getColor(), dark, emojiSearch);",
+    "    drawSurface(c, top, H, paint.getColor(), dark, emojiSearch,\n"
+    "        86 * Math.min(1, squash()), 86);",
+    marker="86 * Math.min(1, squash())",
+)
+embedded_emoji = JAVA / "EmbeddedEmojiView.java"
+edit(
+    embedded_emoji,
+    """    KeyboardProofView.drawSurface(canvas, 0, getHeight() / scale,
+        dark ? 0xcf333333 : 0xdde3e3e5, dark, false);""",
+    """    // Landscape: narrower top corners, so the panel is not one wide oval.
+    float shoulder = getWidth() > getHeight() ? 34 : 86;
+    KeyboardProofView.drawSurface(canvas, 0, getHeight() / scale,
+        dark ? 0xcf333333 : 0xdde3e3e5, dark, false, shoulder, shoulder);""",
+    marker="float shoulder = getWidth() > getHeight() ? 34 : 86;",
+)
+
+# Key corners, strip capsule and strip words.
+edit(
+    view,
+    "      c.drawRoundRect(k.rect, 26, 26, paint);",
+    "      c.drawRoundRect(k.rect, EnterKey.cornerRadiusX(26, squash()), 26, paint);",
+    count=2,
+    marker="EnterKey.cornerRadiusX(26, squash())",
+)
+edit(
+    view,
+    "        c.drawRoundRect(cell, capsuleRadius, capsuleRadius, paint);",
+    "        c.drawRoundRect(\n"
+    "            cell, EnterKey.cornerRadiusX(capsuleRadius, squash()), capsuleRadius, paint);",
+    marker="EnterKey.cornerRadiusX(capsuleRadius, squash())",
+)
+edit(
+    view,
+    """      paint.setTextAlign(Paint.Align.CENTER);
+      c.drawText(value, cell.centerX(), cell.centerY() + size * 0.36f, paint);""",
+    """      paint.setTextAlign(Paint.Align.CENTER);
+      c.save();
+      unsquash(c, cell.centerX(), cell.centerY());
+      c.drawText(value, cell.centerX(), cell.centerY() + size * 0.36f, paint);
+      c.restore();""",
+    marker="unsquash(c, cell.centerX(), cell.centerY());",
+)
+
+# Paste offer: thumbnail keeps its shape, title and subtitle are not flattened.
+edit(
+    view,
+    """      float thumbSize = cell.height() - 20;
+      float textWidth = Math.max(titleWidth, subtitleWidth);
+      float startX = cell.centerX() - (thumbSize + 24 + textWidth) / 2;
+      RectF dst = new RectF(startX, cell.top + 10, startX + thumbSize, cell.bottom - 10);
+      c.save();
+      Path clip = new Path();
+      clip.addRoundRect(dst, 18, 18, Path.Direction.CW);""",
+    """      float thumbSize = cell.height() - 20;
+      float thumbWidth = thumbSize * Math.min(1, squash());
+      float textWidth = Math.max(titleWidth, subtitleWidth);
+      float startX = cell.centerX() - (thumbWidth + 24 + textWidth) / 2;
+      RectF dst = new RectF(startX, cell.top + 10, startX + thumbWidth, cell.bottom - 10);
+      c.save();
+      Path clip = new Path();
+      clip.addRoundRect(dst, EnterKey.cornerRadiusX(18, squash()), 18, Path.Direction.CW);""",
+    marker="float thumbWidth = thumbSize * Math.min(1, squash());",
+)
+edit(
+    view,
+    "      textX = startX + thumbSize + 24;",
+    "      textX = startX + thumbWidth + 24;",
+    marker="textX = startX + thumbWidth + 24;",
+)
+edit(
+    view,
+    """    paint.setTextAlign(align);
+    c.drawText(title, textX, cell.centerY() + (subtitle == null ? 15 : -6), paint);
+    if (subtitle != null) {
+      fill(Color.rgb(108, 108, 118));
+      paint.setTypeface(font);
+      paint.setTextSize(30);
+      paint.setTextAlign(align);
+      c.drawText(subtitle, textX, cell.centerY() + 36, paint);
+    }""",
+    """    paint.setTextAlign(align);
+    c.save();
+    unsquash(c, textX, cell.centerY());
+    c.drawText(title, textX, cell.centerY() + (subtitle == null ? 15 : -6), paint);
+    if (subtitle != null) {
+      fill(Color.rgb(108, 108, 118));
+      paint.setTypeface(font);
+      paint.setTextSize(30);
+      paint.setTextAlign(align);
+      c.drawText(subtitle, textX, cell.centerY() + 36, paint);
+    }
+    c.restore();""",
+    marker="unsquash(c, textX, cell.centerY());",
+)
+
+# Delete slider: track, thumb and its ring icon.
+edit(
+    view,
+    """    fill(dark ? 0xff3c3c3e : 0xffd3d4da);
+    c.drawRoundRect(row, 26, 26, paint);
+    c.save();
+    Path clip = new Path();
+    clip.addRoundRect(row, 26, 26, Path.Direction.CW);""",
+    """    fill(dark ? 0xff3c3c3e : 0xffd3d4da);
+    c.drawRoundRect(row, EnterKey.cornerRadiusX(26, squash()), 26, paint);
+    c.save();
+    Path clip = new Path();
+    clip.addRoundRect(row, EnterKey.cornerRadiusX(26, squash()), 26, Path.Direction.CW);""",
+    marker="clip.addRoundRect(row, EnterKey.cornerRadiusX(26, squash())",
+)
+edit(
+    view,
+    """    paint.setShadowLayer(10, 0, 3, 0x40000000);
+    c.drawRoundRect(thumb, 26, 26, paint);""",
+    """    paint.setShadowLayer(10, 0, 3, 0x40000000);
+    c.drawRoundRect(thumb, EnterKey.cornerRadiusX(26, squash()), 26, paint);""",
+    marker="c.drawRoundRect(thumb, EnterKey.cornerRadiusX(26, squash())",
+)
+edit(
+    view,
+    """    c.save();
+    c.translate(deleteThumbX, row.centerY());
+    // Thin white ring round the icon, as in the reference concept.""",
+    """    c.save();
+    c.translate(deleteThumbX, row.centerY());
+    unsquash(c, 0, 0, 0.85f);
+    // Thin white ring round the icon, as in the reference concept.""",
+    marker="unsquash(c, 0, 0, 0.85f);",
+)
+
+# Key preview, key labels, space label and key icons.
+edit(
+    view,
+    "    p.addRoundRect(new RectF(left, headTop, right, headBottom), 34, 34, Path.Direction.CW);",
+    "    p.addRoundRect(\n"
+    "        new RectF(left, headTop, right, headBottom),\n"
+    "        EnterKey.cornerRadiusX(34, squash()), 34, Path.Direction.CW);",
+    marker="EnterKey.cornerRadiusX(34, squash())",
+)
+edit(
+    view,
+    """    paint.setTextSize(108);
+    paint.setTextAlign(Paint.Align.CENTER);
+    c.drawText(label, (left + right) / 2, headTop + (headBottom - headTop) * 0.5f + 38, paint);""",
+    """    paint.setTextSize(108);
+    paint.setTextAlign(Paint.Align.CENTER);
+    c.save();
+    unsquash(c, (left + right) / 2, (headTop + headBottom) / 2, 0.7f);
+    c.drawText(label, (left + right) / 2, headTop + (headBottom - headTop) * 0.5f + 38, paint);
+    c.restore();""",
+    marker="unsquash(c, (left + right) / 2, (headTop + headBottom) / 2, 0.7f);",
+)
+edit(
+    view,
+    """    paint.setTextSize(label.length() > 2 ? EnterKey.MODE_LABEL_SIZE : 64);
+    paint.setTextAlign(Paint.Align.CENTER);
+    Paint.FontMetrics metrics = paint.getFontMetrics();
+    c.drawText(label, k.rect.centerX(), k.rect.centerY() - (metrics.ascent + metrics.descent) / 2, paint);""",
+    """    paint.setTextSize(label.length() > 2 ? EnterKey.MODE_LABEL_SIZE : 64);
+    paint.setTextAlign(Paint.Align.CENTER);
+    Paint.FontMetrics metrics = paint.getFontMetrics();
+    c.save();
+    unsquash(c, k.rect.centerX(), k.rect.centerY());
+    c.drawText(label, k.rect.centerX(), k.rect.centerY() - (metrics.ascent + metrics.descent) / 2, paint);
+    c.restore();""",
+    marker="unsquash(c, k.rect.centerX(), k.rect.centerY());\n    c.drawText(label,",
+)
+edit(
+    view,
+    """    Paint.FontMetrics metrics = paint.getFontMetrics();
+    c.drawText(value, k.rect.centerX(), k.rect.centerY() - (metrics.ascent + metrics.descent) / 2, paint);""",
+    """    Paint.FontMetrics metrics = paint.getFontMetrics();
+    c.save();
+    unsquash(c, k.rect.centerX(), k.rect.centerY());
+    c.drawText(value, k.rect.centerX(), k.rect.centerY() - (metrics.ascent + metrics.descent) / 2, paint);
+    c.restore();""",
+    marker="unsquash(c, k.rect.centerX(), k.rect.centerY());\n    c.drawText(value,",
+)
+edit(
+    view,
+    """  private void drawKeyIcon(Canvas c, Key k) {
+    c.save();
+    c.translate(k.rect.centerX(), k.rect.centerY());""",
+    """  private void drawKeyIcon(Canvas c, Key k) {
+    c.save();
+    c.translate(k.rect.centerX(), k.rect.centerY());
+    unsquash(c, 0, 0);""",
+    marker="c.translate(k.rect.centerX(), k.rect.centerY());\n    unsquash(c, 0, 0);",
+)
+
+# Bottom row: private-field globe, emoji face and microphone.
+edit(
+    view,
+    """      c.save();
+      c.translate(127.5f, 2436);
+      stroke(4);""",
+    """      c.save();
+      c.translate(127.5f, 2436);
+      unsquash(c, 0, 0, 0.9f);
+      stroke(4);""",
+    marker="c.translate(127.5f, 2436);\n      unsquash(c, 0, 0, 0.9f);",
+)
+edit(
+    view,
+    """  private void drawEmoji(Canvas c) {
+    c.save();
+    c.translate(127.5f, 2436);""",
+    """  private void drawEmoji(Canvas c) {
+    c.save();
+    c.translate(127.5f, 2436);
+    unsquash(c, 0, 0, 0.9f);""",
+    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(127.5f, 2436);\n    unsquash(c, 0, 0, 0.9f);",
+)
+edit(
+    view,
+    """      fill(Color.WHITE);
+      paint.setShadowLayer(3, 0, 1.5f, 0x40000000);
+      c.drawCircle(1051, 2433, 56, paint);
+      paint.clearShadowLayer();""",
+    """      fill(Color.WHITE);
+      paint.setShadowLayer(3, 0, 1.5f, 0x40000000);
+      c.save();
+      unsquash(c, 1051, 2433, 0.9f);
+      c.drawCircle(1051, 2433, 56, paint);
+      c.restore();
+      paint.clearShadowLayer();""",
+    marker="unsquash(c, 1051, 2433, 0.9f);",
+)
+edit(
+    view,
+    """    c.save();
+    c.translate(1051, 2433);
+    // Eva Icons "mic\"""",
+    """    c.save();
+    c.translate(1051, 2433);
+    unsquash(c, 0, 0, 0.9f);
+    // Eva Icons "mic\"""",
+    marker="c.translate(1051, 2433);\n    unsquash(c, 0, 0, 0.9f);",
+)
+
+# Accent popup: corners and letters.
+edit(
+    view,
+    """    paint.setShadowLayer(14, 0, 3, 0x40000000);
+    c.drawRoundRect(popup.rect, 52, 52, paint);
+    paint.clearShadowLayer();
+    paint.setStyle(Paint.Style.STROKE);
+    paint.setStrokeWidth(1.5f);
+    paint.setColor(isDark() ? 0x30ffffff : 0x16000000);
+    c.drawRoundRect(popup.rect, 52, 52, paint);""",
+    """    paint.setShadowLayer(14, 0, 3, 0x40000000);
+    c.drawRoundRect(popup.rect, EnterKey.cornerRadiusX(52, squash()), 52, paint);
+    paint.clearShadowLayer();
+    paint.setStyle(Paint.Style.STROKE);
+    paint.setStrokeWidth(1.5f);
+    paint.setColor(isDark() ? 0x30ffffff : 0x16000000);
+    c.drawRoundRect(popup.rect, EnterKey.cornerRadiusX(52, squash()), 52, paint);""",
+    marker="EnterKey.cornerRadiusX(52, squash())",
+)
+edit(
+    view,
+    "        c.drawRoundRect(cell.rect, 32, 32, paint);",
+    "        c.drawRoundRect(cell.rect, EnterKey.cornerRadiusX(32, squash()), 32, paint);",
+    marker="EnterKey.cornerRadiusX(32, squash())",
+)
+edit(
+    view,
+    """      paint.setTextSize(64);
+      paint.setTextAlign(Paint.Align.CENTER);
+      Paint.FontMetrics metrics = paint.getFontMetrics();
+      c.drawText(value, cell.rect.centerX(), cell.rect.centerY() - (metrics.ascent + metrics.descent) / 2, paint);""",
+    """      paint.setTextSize(64);
+      paint.setTextAlign(Paint.Align.CENTER);
+      Paint.FontMetrics metrics = paint.getFontMetrics();
+      c.save();
+      unsquash(c, cell.rect.centerX(), cell.rect.centerY());
+      c.drawText(value, cell.rect.centerX(), cell.rect.centerY() - (metrics.ascent + metrics.descent) / 2, paint);
+      c.restore();""",
+    marker="unsquash(c, cell.rect.centerX(), cell.rect.centerY());",
+)
+
+# Window corners: cap by screen height too, so landscape is not one big oval.
+edit(
+    service,
+    "    shape.setCornerRadius(width() * 96f / 1179f);",
+    "    shape.setCornerRadius(\n"
+    "        Math.min(width() * 96f / 1179f,\n"
+    "            getResources().getDisplayMetrics().heightPixels * 0.06f));",
+    marker="getResources().getDisplayMetrics().heightPixels * 0.06f",
+)
+
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
