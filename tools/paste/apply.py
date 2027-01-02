@@ -4793,7 +4793,7 @@ edit(
   static final float WEB_DOT_RIGHT = 962;
   static final float WEB_BLUE_LEFT = 978;
   // Go arrow stroke, same board coordinates: as thin as the iOS original.
-  static final float GO_ARROW_STROKE = 7;
+  static final float GO_ARROW_STROKE = 5.5f;
 
   /**
    * Fork change 10: true when a "." key sits between the space bar and the
@@ -4935,7 +4935,7 @@ edit(
     assertFalse(
         EnterKey.goIcon(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_ENTER_ACTION));
     // Stroke as thin as the iOS original, length unchanged.
-    assertTrue(EnterKey.GO_ARROW_STROKE >= 6 && EnterKey.GO_ARROW_STROKE <= 7.5f);
+    assertTrue(EnterKey.GO_ARROW_STROKE >= 5 && EnterKey.GO_ARROW_STROKE <= 6);
   }
 
   @Test public void webFieldsGetTheDotKey() {
