@@ -4964,6 +4964,73 @@ edit(
     marker="goDrawsTheRightArrow",
 )
 
+# ---------------------------------------------------------------- visual tweak: magnifier and 123
+# Jonás compared the Search key with current iOS: the magnifying glass was
+# far too large, and the "123" mode label too small. The glass shrinks to
+# the iOS size, centred on the blue key; the three-character mode labels
+# ("123", and coherently "ABC" / "#+=" on the other pages) grow from 42 to
+# 52 units. Key widths, the bottom row and all behaviour stay untouched.
+
+edit(
+    enter_key,
+    """  static boolean searchIcon(int imeOptions, boolean searching) {""",
+    """  // Visual tweak: iOS-sized magnifying glass and mode-key label, in the
+  // board's 1179-unit coordinates. The glass spans about 56 units across
+  // (circle plus handle), not the earlier 76.
+  static final float SEARCH_ICON_CENTER = -7;
+  static final float SEARCH_ICON_RADIUS = 23;
+  static final float SEARCH_ICON_HANDLE_FROM = 9;
+  static final float SEARCH_ICON_HANDLE_TO = 26;
+  static final float SEARCH_ICON_STROKE = 5;
+  static final float MODE_LABEL_SIZE = 52;
+
+  static boolean searchIcon(int imeOptions, boolean searching) {""",
+    marker="SEARCH_ICON_RADIUS",
+)
+edit(
+    view,
+    """              paint.setStrokeWidth(6.5f);
+              paint.setStrokeCap(Paint.Cap.ROUND);
+              paint.setStrokeJoin(Paint.Join.ROUND);
+              c.drawCircle(-10, -10, 31, paint);
+              c.drawLine(13, 13, 35, 35, paint);""",
+    """              paint.setStrokeWidth(EnterKey.SEARCH_ICON_STROKE);
+              paint.setStrokeCap(Paint.Cap.ROUND);
+              paint.setStrokeJoin(Paint.Join.ROUND);
+              c.drawCircle(
+                  EnterKey.SEARCH_ICON_CENTER,
+                  EnterKey.SEARCH_ICON_CENTER,
+                  EnterKey.SEARCH_ICON_RADIUS,
+                  paint);
+              c.drawLine(
+                  EnterKey.SEARCH_ICON_HANDLE_FROM,
+                  EnterKey.SEARCH_ICON_HANDLE_FROM,
+                  EnterKey.SEARCH_ICON_HANDLE_TO,
+                  EnterKey.SEARCH_ICON_HANDLE_TO,
+                  paint);""",
+    marker="EnterKey.SEARCH_ICON_RADIUS",
+)
+edit(
+    view,
+    "    paint.setTextSize(label.length() > 2 ? 42 : 64);\n",
+    "    paint.setTextSize(label.length() > 2 ? EnterKey.MODE_LABEL_SIZE : 64);\n",
+    marker="EnterKey.MODE_LABEL_SIZE",
+)
+edit(
+    enter_test,
+    "  private static final int WEB =\n",
+    """  @Test public void searchGlassAndModeLabelMatchIosSizes() {
+    float span = EnterKey.SEARCH_ICON_HANDLE_TO
+        - (EnterKey.SEARCH_ICON_CENTER - EnterKey.SEARCH_ICON_RADIUS);
+    assertTrue(span >= 52 && span <= 60);
+    assertTrue(EnterKey.SEARCH_ICON_STROKE < 6.5f);
+    assertTrue(EnterKey.MODE_LABEL_SIZE > 42 && EnterKey.MODE_LABEL_SIZE <= 56);
+  }
+
+  private static final int WEB =
+""",
+    marker="searchGlassAndModeLabelMatchIosSizes",
+)
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
