@@ -4862,12 +4862,12 @@ edit(
               // Fork change 10: the iPhone right arrow, drawn rather than
               // typeset. enterLabel still holds the localized "Go" wording.
               paint.setStyle(Paint.Style.STROKE);
-              paint.setStrokeWidth(7);
+              paint.setStrokeWidth(11);
               paint.setStrokeCap(Paint.Cap.ROUND);
               paint.setStrokeJoin(Paint.Join.ROUND);
-              c.drawLine(-36, 0, 32, 0, paint);
-              c.drawLine(9, -23, 32, 0, paint);
-              c.drawLine(9, 23, 32, 0, paint);
+              c.drawLine(-24, 0, 24, 0, paint);
+              c.drawLine(6, -18, 24, 0, paint);
+              c.drawLine(6, 18, 24, 0, paint);
             } else {""",
     marker="Fork change 10: the iPhone right arrow",
 )
