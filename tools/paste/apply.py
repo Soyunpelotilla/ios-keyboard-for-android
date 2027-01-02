@@ -3,9 +3,10 @@
 4 (on-device learning for those predictions), 5 (iOS-style emoji suggestions),
 6 (automatic dictation punctuation), 7 (hide after search), 8 (better
 predictions: two-word context, recency, taps and personal words), 9 (a
-magnifying glass instead of the Search label) and 10 (a right arrow instead
-of the Go label, plus a dot key beside the space bar in web fields) on a
-fresh upstream checkout.
+magnifying glass instead of the Search label), 10 (a right arrow instead
+of the Go label, plus a dot key beside the space bar in web fields) and the
+learned centre word (a word typed often sits in the middle of the strip
+instead of being treated as an error) on a fresh upstream checkout.
 
 Every edit is anchored on exact upstream text. If upstream changed those lines,
 this script fails and the workflow publishes nothing. Running it twice changes
@@ -2344,6 +2345,31 @@ final class LearnedWords {
     return tapEntry(words.get(language + "\t" + next), day);
   }
 
+  /**
+   * True when this exact typed word is used often enough on this phone to sit
+   * in the centre instead of being treated as an error: three finished uses,
+   * or two with a tap. One stray typo never qualifies.
+   */
+  boolean frequentWord(String language, String typed, int day) {
+    String word = normalize(typed);
+    if (language == null || word == null) return false;
+    Entry entry = words.get(language + "\t" + word);
+    return entry != null && (entry.count >= 3 || (entry.count >= 2 && entry.taps > 0));
+  }
+
+  /**
+   * The quoted literal was tapped, rejecting the centre correction. That is a
+   * strong signal, so count the word again and mark the tap; with the use
+   * already counted when it was picked, it can then take the centre.
+   */
+  boolean tapLiteral(String language, String word, int day) {
+    String next = normalize(word);
+    if (language == null || next == null) return false;
+    boolean changed = learnWord(language, next, displayCandidate(word, null), day);
+    changed |= tapEntry(words.get(language + "\t" + next), day);
+    return changed;
+  }
+
   private static boolean tapEntry(Entry entry, int day) {
     if (entry == null) return false;
     boolean changed = false;
@@ -2922,6 +2948,35 @@ public final class LearnedWordsTest {
   }
 
   @Test
+  public void frequentTypedWordTakesTheCentreAndOneTypoDoesNot() {
+    LearnedWords learned = new LearnedWords();
+    learned.learnContext("es", "", "", "Hola", DAY);
+    assertFalse(learned.frequentWord("es", "Hola", DAY));
+    learned.learnContext("es", "", "", "Hola", DAY);
+    assertFalse(learned.frequentWord("es", "Hola", DAY));
+    learned.learnContext("es", "", "", "Hola", DAY);
+    assertTrue(learned.frequentWord("es", "Hola", DAY));
+    assertTrue(learned.frequentWord("es", "hola", DAY));
+    assertFalse(learned.frequentWord("en", "Hola", DAY));
+    assertFalse(learned.frequentWord("es", "hola123", DAY));
+
+    LearnedWords typo = new LearnedWords();
+    typo.learnContext("es", null, "hola", "gola", DAY);
+    assertFalse(typo.frequentWord("es", "gola", DAY));
+  }
+
+  @Test
+  public void tappingTheLiteralReinforcesItStrongly() {
+    LearnedWords learned = new LearnedWords();
+    // Picking the literal first counts the finished word, as in the service.
+    learned.learnContext("es", "", "", "Hola", DAY);
+    assertFalse(learned.frequentWord("es", "Hola", DAY));
+    assertTrue(learned.tapLiteral("es", "Hola", DAY));
+    assertTrue(learned.frequentWord("es", "Hola", DAY));
+    assertFalse(learned.tapLiteral("es", "hola123", DAY));
+  }
+
+  @Test
   public void sentenceStartersLearnAndCapitalize() {
     LearnedWords learned = new LearnedWords();
     learned.learnContext("es", "", "", "buenas", DAY);
@@ -3013,6 +3068,8 @@ public final class LearnedWordsTest {
             .suggest("es", null, "hola", false, List.of("qué", "buenas", "perdona"), DAY)
             .get(0));
     assertEquals(List.of("jonás"), restored.completions("es", "jon", DAY));
+    // Migrated repeated words keep enough count to take the centre too.
+    assertTrue(restored.frequentWord("es", "jonás", DAY));
     String serialized = restored.serialize();
     assertTrue(serialized.contains("P\tes\thola\tjonás\t3\t"));
     assertTrue(serialized.contains("W\tes\tjonás\tjonás\t3\t"));
@@ -3028,7 +3085,12 @@ public final class LearnedWordsTest {
     learned.tap("es", "muchas", "gracias", "por", DAY);
     LearnedWords restored = LearnedWords.parse(learned.serialize() + "linea-rota\n");
     assertEquals(learned.serialize(), restored.serialize());
+    restored.learnContext("es", "", "", "Hola", DAY);
+    restored.learnContext("es", "", "", "Hola", DAY);
+    restored.learnContext("es", "", "", "Hola", DAY);
+    assertTrue(restored.frequentWord("es", "Hola", DAY));
     restored.clear();
+    assertFalse(restored.frequentWord("es", "Hola", DAY));
     assertEquals(0, restored.size());
     assertEquals("", restored.serialize());
 
@@ -3638,6 +3700,7 @@ edit(
       middle,
       emojiSuggestion != null ? emojiSuggestion : rest.isEmpty() ? null : rest.get(0)
     };""",
+    marker="emojiSuggestion != null ? emojiSuggestion",
 )
 edit(
     view,
@@ -3658,6 +3721,7 @@ edit(
     """    if (i == 0) output.pick(suggestions.typed());""",
     """    if (i == 2 && emojiSuggestion != null) output.pickEmoji(emojiSuggestion);
     else if (i == 0) output.pick(suggestions.typed());""",
+    marker="output.pickEmoji(emojiSuggestion);",
 )
 
 # Service: compute the emoji under the same hard gates, merge it into the
@@ -5366,6 +5430,184 @@ edit(
   private static final int WEB =
 """,
     marker="centreSuggestionCapsuleIsAPill",
+)
+
+# ---------------------------------------------------------------- learned centre word
+# Jonás kept typing "Hola" and the strip still put quoted "Hola" on the left
+# and "Gola" in the centre. A word he finishes often on this phone (the
+# personal-word store from changes 4 and 8) now takes the centre itself and
+# is no longer autocorrected away at the boundary; the correction moves to a
+# side slot and the quoted duplicate disappears. Tapping the quoted literal
+# reinforces it strongly. Same hard privacy gate as all learning: the
+# predicate is only true where learningAllowed() is, so password, private or
+# no-learning, email, URL, numeric, name/address, no-suggestions and emoji
+# search fields never learn it or show it, and deleting learned words (same
+# store) deletes this too. One stray typo does not qualify.
+
+composition_session = JAVA / "CompositionSession.java"
+composition_test = (
+    ROOT / "ui-demo/app/src/test/java/hu/keyboard/proof/CompositionSessionTest.java"
+)
+
+edit(
+    composition_session,
+    "  private boolean enabled, blocked, autocorrect = true;\n",
+    """  private boolean enabled, blocked, autocorrect = true;
+  // Fork: exact typed words learned often on this phone take the centre.
+  private java.util.function.Predicate<String> learnedWord = word -> false;
+""",
+    marker="Predicate<String> learnedWord",
+)
+edit(
+    composition_session,
+    """  /** With autocorrection off, candidates are still offered but the typed word is kept. */
+  void setAutocorrect(boolean value) {
+    autocorrect = value;
+  }
+""",
+    """  /** With autocorrection off, candidates are still offered but the typed word is kept. */
+  void setAutocorrect(boolean value) {
+    autocorrect = value;
+  }
+
+  /** Words the owner uses often: they sit in the centre, never corrected away. */
+  void setLearnedWord(java.util.function.Predicate<String> value) {
+    learnedWord = value == null ? word -> false : value;
+  }
+""",
+    marker="void setLearnedWord",
+)
+edit(
+    composition_session,
+    "    String best = bestCorrection(), correction = autocorrect ? best : null;\n",
+    """    boolean learned = learnedWord.test(typed);
+    String best = learned ? typed : bestCorrection();
+    String correction = learned || autocorrect ? best : null;
+""",
+    marker="boolean learned = learnedWord.test(typed);",
+)
+edit(
+    composition_session,
+    """  /** The replacement that the next boundary would apply, or null to keep the typed word. */
+  private String correction() {
+    return autocorrect ? bestCorrection() : null;
+  }
+""",
+    """  /** The replacement that the next boundary would apply, or null to keep the typed word. */
+  private String correction() {
+    String typed = word.toString();
+    if (!typed.isEmpty() && learnedWord.test(typed)) return typed;
+    return autocorrect ? bestCorrection() : null;
+  }
+""",
+    marker="learnedWord.test(typed)) return typed;",
+)
+
+# Service: the predicate carries the full learning privacy gate, and tapping
+# the quoted literal (or the promoted centre word) reinforces it strongly.
+edit(
+    service,
+    "    composition.setListener(\n",
+    """    composition.setLearnedWord(
+        word ->
+            learningAllowed()
+                && learnedWords().frequentWord(settings.language(), word, today()));
+    composition.setListener(
+""",
+    marker="composition.setLearnedWord(",
+)
+edit(
+    service,
+    """    if (value != null) {
+      composition.pick(value);
+      learnFromCursor();
+      if (learningAllowed() && learnedWords().tapWord(settings.language(), value, today()))
+        saveLearned();
+      return;
+    }""",
+    """    if (value != null) {
+      boolean literal = value.equalsIgnoreCase(shown.typed());
+      composition.pick(value);
+      learnFromCursor();
+      if (learningAllowed()
+          && (literal
+              ? learnedWords().tapLiteral(settings.language(), value, today())
+              : learnedWords().tapWord(settings.language(), value, today())))
+        saveLearned();
+      return;
+    }""",
+    marker="learnedWords().tapLiteral(settings.language(), value, today())",
+)
+
+# View: when the centre already is the typed word, the quoted duplicate on
+# the left gives its slot to the next candidate instead.
+edit(
+    view,
+    """    // One slot for the emoji, keeping the typed word and its correction.
+    return new String[] {
+      settings.current().quote(suggestions.typed()),
+      middle,
+      emojiSuggestion != null ? emojiSuggestion : rest.isEmpty() ? null : rest.get(0)
+    };""",
+    """    // A learned frequent word sits in the centre itself: no quoted duplicate
+    // on the left, that slot goes to the next candidate. One slot for the
+    // emoji, keeping the typed word and its correction.
+    boolean promoted =
+        suggestions.correction() != null
+            && suggestions.correction().equalsIgnoreCase(suggestions.typed());
+    return new String[] {
+      promoted
+          ? (rest.isEmpty() ? null : rest.remove(0))
+          : settings.current().quote(suggestions.typed()),
+      middle,
+      emojiSuggestion != null ? emojiSuggestion : rest.isEmpty() ? null : rest.get(0)
+    };""",
+    marker="boolean promoted =",
+)
+edit(
+    view,
+    """    if (i == 2 && emojiSuggestion != null) output.pickEmoji(emojiSuggestion);
+    else if (i == 0) output.pick(suggestions.typed());""",
+    """    boolean promoted =
+        suggestions.correction() != null
+            && suggestions.correction().equalsIgnoreCase(suggestions.typed());
+    if (i == 2 && emojiSuggestion != null) output.pickEmoji(emojiSuggestion);
+    else if (i == 0 && !promoted) output.pick(suggestions.typed());""",
+    marker="else if (i == 0 && !promoted)",
+)
+
+edit(
+    composition_test,
+    """  @Test
+  public void correctionAndImmediateUndo() {""",
+    """  @Test
+  public void learnedFrequentWordTakesCentreAndIsNotCorrectedAway() {
+    Editor e = new Editor();
+    Pending p = new Pending();
+    var s = new CompositionSession(e, p);
+    java.util.List<CompositionSession.Suggestions> shown = new java.util.ArrayList<>();
+    s.setListener(shown::add);
+    s.setLearnedWord(word -> word.equalsIgnoreCase("hola"));
+    s.reset(true);
+    for (char ch : "Hola".toCharArray()) s.type(String.valueOf(ch), 10, 20);
+    p.callbacks
+        .get(p.callbacks.size() - 1)
+        .accept(
+            new CompositionSession.Result(
+                false,
+                java.util.List.of(
+                    new CompositionSession.Candidate("Gola", 0.9f, true),
+                    new CompositionSession.Candidate("hola", 0.8f, true))));
+    CompositionSession.Suggestions last = shown.get(shown.size() - 1);
+    assertEquals("Hola", last.correction());
+    assertEquals(java.util.List.of("Gola"), last.others());
+    s.type(" ", 10, 20);
+    assertEquals("Hola ", e.text);
+  }
+
+  @Test
+  public void correctionAndImmediateUndo() {""",
+    marker="learnedFrequentWordTakesCentreAndIsNotCorrectedAway",
 )
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
