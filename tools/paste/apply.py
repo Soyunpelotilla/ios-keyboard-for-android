@@ -5068,26 +5068,26 @@ edit(
 )
 
 # ---------------------------------------------------------------- visual tweak: microphone
-# Jonás supplied the Eva Icons "mic" glyph and asked for it in place of
-# the main microphone, white on a transparent ground. The geometry below
-# adapts that icon (Eva Icons, Copyright (c) 2018 Akveo, MIT License;
-# https://github.com/akveo/eva-icons) to Canvas shapes at the same place
-# and a similar size: a filled rounded capsule, an open arc band below
-# and a horizontal foot, all in the icon ink (black on light, white on
-# the dark board, through fill(Color.BLACK)), with no background drawn.
-# Listening keeps its disc and shows the same glyph a touch larger.
-# Dictation behaviour is untouched, as is the outline microphone in the
-# emoji panel's category row.
+# Jonás supplied a slimmer microphone glyph (24x24 viewBox, currentColor)
+# and asked for it in place of the main microphone. The geometry below
+# redraws that shape with Canvas shapes at the same place and the same
+# total size as before (56 wide, 80 tall): a narrower filled capsule, a
+# thinner open arc band below, a stem and a horizontal foot, all in the
+# icon ink (black on light, white on the dark board, through
+# fill(Color.BLACK)), with no background drawn. Listening keeps its disc
+# and shows the same glyph a touch larger. Dictation behaviour is
+# untouched, as is the outline microphone in the emoji panel's row.
 
 edit(
     enter_key,
     "  static final float MODE_LABEL_SIZE = 52;\n",
     """  static final float MODE_LABEL_SIZE = 52;
-  // Main microphone glyph (Eva Icons "mic", Akveo, MIT License), board
-  // coordinates: 56 wide, 80 tall, centred on the dictation spot.
+  // Main microphone glyph supplied by Jonás, board coordinates: 56 wide,
+  // 80 tall, centred on the dictation spot, capsule narrower than before.
   static final float MIC_ICON_HALF_WIDTH = 28;
   static final float MIC_ICON_TOP = -40;
   static final float MIC_ICON_BOTTOM = 40;
+  static final float MIC_CAPSULE_HALF_WIDTH = 13.33f;
   static final float MIC_LISTENING_SCALE = 1.08f;
 """,
     marker="MIC_ICON_HALF_WIDTH",
@@ -5108,42 +5108,51 @@ edit(
     c.drawPath(p, paint);
     c.drawLine(0, 31, 0, 40, paint);
     c.drawLine(-17, 40, 17, 40, paint);""",
-    """    // Eva Icons "mic" (Copyright (c) 2018 Akveo, MIT License), drawn as
-    // filled Canvas shapes in the icon ink on a transparent ground:
-    // black on the light board, white on the dark one.
+    """    // Supplied microphone glyph, drawn as filled Canvas shapes in the
+    // icon ink on a transparent ground: black on the light board, white
+    // on the dark one. Same 56x80 box as before, slimmer inside.
     fill(Color.BLACK);
     if (listening) {
       c.scale(EnterKey.MIC_LISTENING_SCALE, EnterKey.MIC_LISTENING_SCALE);
     }
-    c.drawRoundRect(new RectF(-16, EnterKey.MIC_ICON_TOP, 16, 12), 16, 16, paint);
+    c.drawRoundRect(
+        new RectF(
+            -EnterKey.MIC_CAPSULE_HALF_WIDTH,
+            EnterKey.MIC_ICON_TOP,
+            EnterKey.MIC_CAPSULE_HALF_WIDTH,
+            8.89f),
+        EnterKey.MIC_CAPSULE_HALF_WIDTH,
+        EnterKey.MIC_CAPSULE_HALF_WIDTH,
+        paint);
     Path micArc = new Path();
-    micArc.moveTo(EnterKey.MIC_ICON_HALF_WIDTH, -4);
-    micArc.arcTo(new RectF(-28, -32, 28, 24), 0, 180, false);
-    micArc.arcTo(new RectF(-20, -24, 20, 16), 180, -180, false);
+    micArc.moveTo(EnterKey.MIC_ICON_HALF_WIDTH, -4.44f);
+    micArc.arcTo(new RectF(-28, -32.22f, 28, 23.33f), 0, 180, false);
+    micArc.arcTo(new RectF(-21.11f, -25.56f, 21.11f, 16.67f), 180, -180, false);
     micArc.close();
     c.drawPath(micArc, paint);
-    c.drawCircle(-24, -4, 4, paint);
-    c.drawCircle(24, -4, 4, paint);
-    c.drawRect(-4, 16, 4, 32, paint);
+    c.drawCircle(-24.44f, -4.44f, 3.33f, paint);
+    c.drawCircle(24.44f, -4.44f, 3.33f, paint);
+    c.drawRect(-5.56f, 16.67f, 5.56f, 33.33f, paint);
     c.drawRoundRect(
-        new RectF(-12.44f, 32, 12.44f, EnterKey.MIC_ICON_BOTTOM),
-        3.56f,
-        3.56f,
+        new RectF(-13.33f, 33.33f, 13.33f, EnterKey.MIC_ICON_BOTTOM),
+        3.33f,
+        3.33f,
         paint);""",
     marker="EnterKey.MIC_ICON_HALF_WIDTH",
 )
 edit(
     enter_test,
     "  private static final int WEB =\n",
-    """  @Test public void microphoneIconMatchesEvaSize() {
+    """  @Test public void microphoneIconMatchesSuppliedSize() {
     assertEquals(56, EnterKey.MIC_ICON_HALF_WIDTH * 2, 0);
     assertEquals(80, EnterKey.MIC_ICON_BOTTOM - EnterKey.MIC_ICON_TOP, 0);
+    assertTrue(EnterKey.MIC_CAPSULE_HALF_WIDTH * 2 < 32);
     assertTrue(EnterKey.MIC_LISTENING_SCALE > 1);
   }
 
   private static final int WEB =
 """,
-    marker="microphoneIconMatchesEvaSize",
+    marker="microphoneIconMatchesSuppliedSize",
 )
 
 # ---------------------------------------------------------------- visual tweak: suggestion gray
@@ -5822,11 +5831,11 @@ edit(
     view,
     """    c.save();
     c.translate(1051, 2433);
-    // Eva Icons "mic\"""",
+    // Supplied microphone glyph, drawn as""",
     """    c.save();
     c.translate(1051, 2433);
     unsquash(c, 0, 0, 0.9f);
-    // Eva Icons "mic\"""",
+    // Supplied microphone glyph, drawn as""",
     marker="c.translate(1051, 2433);\n    unsquash(c, 0, 0, 0.9f);",
 )
 
