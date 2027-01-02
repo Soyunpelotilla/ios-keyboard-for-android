@@ -5145,6 +5145,189 @@ edit(
     marker="suggestionWordsAreGrayLikeIos",
 )
 
+# ---------------------------------------------------------------- visual tweak: email chevron
+# Jonás compared the email row with current iOS: there the right key is an
+# ordinary gray key with a thin ">" chevron. Jonás wants that chevron lit
+# white always, empty field included, with no dim state. Here an
+# email field with the Go action drew the blue key with the long arrow.
+# Only that case changes: web address fields keep the narrow blue key with
+# the thin arrow and dot, Search keeps its magnifying glass, and Send,
+# Done, Next and a plain return are untouched. The tap still performs the
+# same editor action; only the drawing changes, nothing is blocked, and
+# the field's text is never read, stored or learned for this.
+
+edit(
+    enter_key,
+    """  /**
+   * Fork change 7: true when the keyboard hides itself after Enter.""",
+    """  /**
+   * Visual tweak: true when the return key is the iOS email chevron: an
+   * ordinary gray key with a thin ">" instead of the blue Go arrow. Only
+   * email fields whose action is Go (the case that drew blue here); web
+   * fields keep the blue arrow and Search its magnifying glass.
+   */
+  static boolean emailChevron(int inputType, int imeOptions) {
+    if (!goIcon(imeOptions)) return false;
+    if ((inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
+    int variation = inputType & InputType.TYPE_MASK_VARIATION;
+    return variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS;
+  }
+
+  // Chevron glyph, board coordinates: thin ">", centred on the gray key.
+  static final float EMAIL_CHEVRON_HALF_WIDTH = 13;
+  static final float EMAIL_CHEVRON_HALF_HEIGHT = 24;
+  static final float EMAIL_CHEVRON_STROKE = 5.5f;
+  /**
+   * Fork change 7: true when the keyboard hides itself after Enter.""",
+    marker="emailChevron",
+)
+
+edit(
+    view,
+    """  public void setWebDotKey(boolean value) {
+    if (webDotKey == value) return;
+    webDotKey = value;
+    invalidate();
+  }""",
+    """  public void setWebDotKey(boolean value) {
+    if (webDotKey == value) return;
+    webDotKey = value;
+    invalidate();
+  }
+
+  // Visual tweak: email fields draw a gray key with a thin ">" chevron,
+  // lit ink always, empty field included.
+  private boolean emailEnter;
+
+  public void setEmailEnter(boolean value) {
+    if (emailEnter == value) return;
+    emailEnter = value;
+    invalidate();
+  }""",
+    marker="private boolean emailEnter;",
+)
+edit(
+    view,
+    "    goEnter = false;\n",
+    "    goEnter = false;\n    emailEnter = false;\n",
+    marker="emailEnter = false;",
+)
+# The email key is an ordinary gray key, never the blue primary key.
+edit(
+    view,
+    """  private boolean blueEnter(Key k) {
+    return imeMode && primaryEnter && !enterLabel.isEmpty() && k.label.equals("return");
+  }""",
+    """  private boolean blueEnter(Key k) {
+    return imeMode
+        && primaryEnter
+        && !emailEnter
+        && !enterLabel.isEmpty()
+        && k.label.equals("return");
+  }""",
+    marker="!emailEnter",
+)
+edit(
+    view,
+    """            } else if (goEnter && blueEnter(k)) {""",
+    """            } else if (emailEnter) {
+              // Visual tweak: the iOS email chevron on the gray key, lit
+              // ink always (white on the dark board), empty field included.
+              fill(Color.BLACK);
+              paint.setStyle(Paint.Style.STROKE);
+              paint.setStrokeWidth(EnterKey.EMAIL_CHEVRON_STROKE);
+              paint.setStrokeCap(Paint.Cap.ROUND);
+              paint.setStrokeJoin(Paint.Join.ROUND);
+              c.drawLine(
+                  -EnterKey.EMAIL_CHEVRON_HALF_WIDTH,
+                  -EnterKey.EMAIL_CHEVRON_HALF_HEIGHT,
+                  EnterKey.EMAIL_CHEVRON_HALF_WIDTH,
+                  0,
+                  paint);
+              c.drawLine(
+                  EnterKey.EMAIL_CHEVRON_HALF_WIDTH,
+                  0,
+                  -EnterKey.EMAIL_CHEVRON_HALF_WIDTH,
+                  EnterKey.EMAIL_CHEVRON_HALF_HEIGHT,
+                  paint);
+            } else if (goEnter && blueEnter(k)) {""",
+    marker="the iOS email chevron",
+)
+
+# Service: decide the chevron from the field type and action only.
+edit(
+    service,
+    """  @Override
+  public void pickNextWord(String value) {""",
+    """  /**
+   * Visual tweak: the email chevron, lit always. Decided from the field
+   * type and action only; the address itself is never read or stored.
+   */
+  private void refreshEmailEnter() {
+    if (keyboard == null) return;
+    EditorInfo info = getCurrentInputEditorInfo();
+    keyboard.setEmailEnter(
+        !searching
+            && info != null
+            && EnterKey.emailChevron(info.inputType, info.imeOptions));
+  }
+
+  @Override
+  public void pickNextWord(String value) {""",
+    marker="private void refreshEmailEnter()",
+)
+# Refresh with the strip, when the field opens, and clear it on close.
+edit(
+    service,
+    "    keyboard.showNextWords(next);\n",
+    "    keyboard.showNextWords(next);\n    refreshEmailEnter();\n",
+    marker="refreshEmailEnter();\n    stripHandler",
+)
+edit(
+    service,
+    """      keyboard.setWebDotKey(
+          !searching && info != null && EnterKey.webDot(info.inputType));""",
+    """      keyboard.setWebDotKey(
+          !searching && info != null && EnterKey.webDot(info.inputType));
+      refreshEmailEnter();""",
+    marker="EnterKey.webDot(info.inputType));\n      refreshEmailEnter();",
+)
+edit(
+    service,
+    "      keyboard.setWebDotKey(false);\n",
+    "      keyboard.setWebDotKey(false);\n      keyboard.setEmailEnter(false);\n",
+    marker="keyboard.setEmailEnter(false);",
+)
+edit(
+    enter_test,
+    "  private static final int WEB =\n",
+    """  @Test public void emailGoDrawsTheChevron() {
+    int email = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+    int webEmail =
+        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS;
+    assertTrue(EnterKey.emailChevron(email, EditorInfo.IME_ACTION_GO));
+    assertTrue(EnterKey.emailChevron(webEmail, EditorInfo.IME_ACTION_GO));
+    // Web address fields keep the blue arrow and dot; Search its glass.
+    assertFalse(EnterKey.emailChevron(URI, EditorInfo.IME_ACTION_GO));
+    assertFalse(EnterKey.emailChevron(WEB, EditorInfo.IME_ACTION_GO));
+    assertFalse(EnterKey.emailChevron(email, EditorInfo.IME_ACTION_SEARCH));
+    assertFalse(EnterKey.emailChevron(email, EditorInfo.IME_ACTION_SEND));
+    assertFalse(EnterKey.emailChevron(email, EditorInfo.IME_ACTION_NEXT));
+    assertFalse(EnterKey.emailChevron(email, EditorInfo.IME_ACTION_DONE));
+    assertFalse(EnterKey.emailChevron(email, EditorInfo.IME_ACTION_UNSPECIFIED));
+    assertFalse(
+        EnterKey.emailChevron(
+            email, EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_ENTER_ACTION));
+    assertFalse(EnterKey.emailChevron(TEXT, EditorInfo.IME_ACTION_GO));
+    assertTrue(EnterKey.EMAIL_CHEVRON_STROKE >= 5 && EnterKey.EMAIL_CHEVRON_STROKE <= 6);
+  }
+
+  private static final int WEB =
+""",
+    marker="emailGoDrawsTheChevron",
+)
+
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
     print(" -", name)
