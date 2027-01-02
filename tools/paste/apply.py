@@ -5782,7 +5782,7 @@ edit(
       c.translate(127.5f, 2436);
       unsquash(c, 0, 0, 0.9f);
       stroke(4);""",
-    marker="c.translate(bottomIconX(127.5f), 2436);\n      unsquash(c, 0, 0, 0.9f);",
+    marker="c.translate(bottomIconX(127.5f), bottomIconY(2436));\n      unsquash(c, 0, 0, 0.9f);",
 )
 edit(
     view,
@@ -5793,7 +5793,7 @@ edit(
     c.save();
     c.translate(127.5f, 2436);
     unsquash(c, 0, 0, 0.9f);""",
-    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), 2436);\n    unsquash(c, 0, 0, 0.9f);",
+    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), bottomIconY(2436));\n    unsquash(c, 0, 0, 0.9f);",
 )
 edit(
     view,
@@ -5808,7 +5808,7 @@ edit(
       c.drawCircle(1051, 2433, 56, paint);
       c.restore();
       paint.clearShadowLayer();""",
-    marker="unsquash(c, bottomIconX(1051), 2433, 0.9f);",
+    marker="unsquash(c, bottomIconX(1051), bottomIconY(2433), 0.9f);",
 )
 edit(
     view,
@@ -5819,7 +5819,7 @@ edit(
     c.translate(1051, 2433);
     unsquash(c, 0, 0, 0.9f);
     // Supplied microphone glyph, drawn as""",
-    marker="c.translate(bottomIconX(1051), 2433);\n    unsquash(c, 0, 0, 0.9f);",
+    marker="c.translate(bottomIconX(1051), bottomIconY(2433));\n    unsquash(c, 0, 0, 0.9f);",
 )
 
 # Accent popup: corners and letters.
@@ -5997,26 +5997,26 @@ edit(
     view,
     "      c.translate(127.5f, 2436);",
     "      c.translate(bottomIconX(127.5f), 2436);",
-    marker="c.translate(bottomIconX(127.5f), 2436);\n      unsquash",
+    marker="c.translate(bottomIconX(127.5f), bottomIconY(2436));\n      unsquash",
 )
 edit(
     view,
     "  private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(127.5f, 2436);",
     "  private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), 2436);",
-    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), 2436);",
+    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), bottomIconY(2436));",
 )
 edit(
     view,
     "      unsquash(c, 1051, 2433, 0.9f);\n      c.drawCircle(1051, 2433, 56, paint);",
     "      unsquash(c, bottomIconX(1051), 2433, 0.9f);\n"
     "      c.drawCircle(bottomIconX(1051), 2433, 56, paint);",
-    marker="c.drawCircle(bottomIconX(1051), 2433, 56, paint);",
+    marker="c.drawCircle(bottomIconX(1051), bottomIconY(2433), 56, paint);",
 )
 edit(
     view,
     "    c.translate(1051, 2433);",
     "    c.translate(bottomIconX(1051), 2433);",
-    marker="c.translate(bottomIconX(1051), 2433);",
+    marker="c.translate(bottomIconX(1051), bottomIconY(2433));",
 )
 edit(
     service,
@@ -6027,6 +6027,112 @@ edit(
     float cap = landscape ? EnterKey.LANDSCAPE_HEIGHT_FRACTION : 0.44f;
     return Math.min(wanted, Math.round(getResources().getDisplayMetrics().heightPixels * cap));""",
     marker="EnterKey.LANDSCAPE_HEIGHT_FRACTION : 0.44f",
+)
+
+
+
+# Landscape exactly like the official photo: one full-width background with
+# no inner rounded board outline, and the emoji/microphone level with the
+# bottom key row outside the keys. Portrait keeps its surface and its
+# below-row icons. Touch zones follow the painted landscape icons.
+edit(
+    enter_key,
+    "  static final float LANDSCAPE_BOARD_FRACTION = 0.90f;",
+    "  static final float LANDSCAPE_BOARD_FRACTION = 0.88f;",
+    marker="LANDSCAPE_BOARD_FRACTION = 0.88f",
+)
+edit(
+    enter_key,
+    "  static final float LANDSCAPE_HEIGHT_FRACTION = 0.52f;",
+    """  static final float LANDSCAPE_HEIGHT_FRACTION = 0.52f;
+  /** Landscape emoji/microphone centre from the screen edge, outside the keys. */
+  static final float LANDSCAPE_ICON_X = 42f;
+  /** Landscape emoji/microphone centre: level with the bottom key row. */
+  static final float LANDSCAPE_ICON_Y = 2280f;""",
+    marker="LANDSCAPE_ICON_Y = 2280f",
+)
+edit(
+    enter_test,
+    "    assertTrue(EnterKey.LANDSCAPE_HEIGHT_FRACTION > 0.44f);",
+    """    assertTrue(EnterKey.LANDSCAPE_HEIGHT_FRACTION > 0.44f);
+    // Official landscape: icons outside the keys, level with the bottom row
+    // (2214..2346), not below it as in portrait.
+    assertTrue(EnterKey.LANDSCAPE_ICON_X < 64f);
+    assertTrue(EnterKey.LANDSCAPE_ICON_Y > 2214f
+        && EnterKey.LANDSCAPE_ICON_Y < 2346f);""",
+    marker="LANDSCAPE_ICON_Y < 2346f",
+)
+edit(
+    view,
+    """  private float bottomIconX(float portraitX) {
+    float fx = boardFraction();
+    if (fx >= 1) return portraitX;
+    float margin = W * (1 - fx) / 2;
+    return ((portraitX < W / 2 ? 64 : W - 64) - margin) / fx;
+  }""",
+    """  private float bottomIconX(float portraitX) {
+    float fx = boardFraction();
+    if (fx >= 1) return portraitX;
+    float margin = W * (1 - fx) / 2;
+    float screenX = portraitX < W / 2
+        ? EnterKey.LANDSCAPE_ICON_X : W - EnterKey.LANDSCAPE_ICON_X;
+    return (screenX - margin) / fx;
+  }
+
+  /** Bottom icon centre height: bottom-row level in landscape, as before in portrait. */
+  private float bottomIconY(float portraitY) {
+    return landscape() ? EnterKey.LANDSCAPE_ICON_Y : portraitY;
+  }""",
+    marker="private float bottomIconY(float portraitY)",
+)
+edit(
+    view,
+    """    drawSurface(c, top, H, paint.getColor(), dark, emojiSearch,
+        86 * Math.min(1, squash()), 86);""",
+    """    // Landscape already painted one full-width background in onDraw; drawing
+    // the inset board surface again would leave the inner rounded outline
+    // the official keyboard does not have.
+    if (!landscape() || emojiSearch)
+      drawSurface(c, top, H, paint.getColor(), dark, emojiSearch,
+          86 * Math.min(1, squash()), 86);""",
+    marker="inner rounded outline",
+)
+edit(
+    view,
+    "      c.translate(bottomIconX(127.5f), 2436);",
+    "      c.translate(bottomIconX(127.5f), bottomIconY(2436));",
+    marker="c.translate(bottomIconX(127.5f), bottomIconY(2436));",
+)
+edit(
+    view,
+    "  private void drawEmoji(Canvas c) {\n    c.save();\n"
+    "    c.translate(bottomIconX(127.5f), 2436);",
+    "  private void drawEmoji(Canvas c) {\n    c.save();\n"
+    "    c.translate(bottomIconX(127.5f), bottomIconY(2436));",
+    marker="private void drawEmoji(Canvas c) {\n    c.save();\n    c.translate(bottomIconX(127.5f), bottomIconY(2436));",
+)
+edit(
+    view,
+    """      unsquash(c, bottomIconX(1051), 2433, 0.9f);
+      c.drawCircle(bottomIconX(1051), 2433, 56, paint);""",
+    """      unsquash(c, bottomIconX(1051), bottomIconY(2433), 0.9f);
+      c.drawCircle(bottomIconX(1051), bottomIconY(2433), 56, paint);""",
+    marker="c.drawCircle(bottomIconX(1051), bottomIconY(2433), 56, paint);",
+)
+edit(
+    view,
+    "    c.translate(bottomIconX(1051), 2433);",
+    "    c.translate(bottomIconX(1051), bottomIconY(2433));",
+    marker="c.translate(bottomIconX(1051), bottomIconY(2433));",
+)
+edit(
+    view,
+    "      if (y >= 2370) {",
+    """      // Landscape icons sit beside the bottom row, outside the keys
+      // (x < 18 or x > 1161 in board coordinates); portrait keeps the
+      // below-row zone. Painted and tapped areas stay the same.
+      if (y >= 2370 || (landscape() && y >= 2214 && (x < 18 || x > 1161))) {""",
+    marker="landscape() && y >= 2214 && (x < 18 || x > 1161)",
 )
 
 
