@@ -473,7 +473,16 @@ edit(
         drawPaste(c, dark, cell);
         continue;
       }
-      fill(Color.BLACK);
+      // Advised words gray like current iOS, same size; the highlighted
+      // correction, dictation and a suggested emoji keep the ink colour.
+      boolean advisedWord =
+          !idleClip
+              && !highlight
+              && (emojiSuggestion == null || !emojiSuggestion.equals(slots[i]));
+      fill(
+          advisedWord
+              ? (dark ? EnterKey.SUGGESTION_GRAY_DARK : EnterKey.SUGGESTION_GRAY_LIGHT)
+              : Color.BLACK);
       paint.setTypeface(font);
       float size = 46;""",
 )
@@ -5091,6 +5100,45 @@ edit(
   private static final int WEB =
 """,
     marker="microphoneCapsuleMatchesIosSize",
+)
+
+# ---------------------------------------------------------------- visual tweak: suggestion gray
+# Jonás compared the advised words with current iOS: there they are gray
+# (and a touch smaller); here they were white on the dark board. He asked
+# for gray only, same size. Only the strip's advised words change colour:
+# the highlighted correction, dictation, the paste offer and a suggested
+# emoji keep the ink colour, and separators, size and layout are untouched.
+# The drawing edit itself sits in the change-1 strip edit above, whose
+# replacement it extends, so a second run still finds it applied.
+# The grays are the iOS secondary-label tones: readable on the light board
+# and clearly gray, not white, on the dark one. fill() passes both through
+# unchanged in the dark theme (neither is in its remapping list).
+
+edit(
+    enter_key,
+    "  static final float MIC_STROKE = 4.2f;\n",
+    """  static final float MIC_STROKE = 4.2f;
+  // Advised words in the strip, gray like current iOS, same size.
+  static final int SUGGESTION_GRAY_DARK = 0xff98989f;
+  static final int SUGGESTION_GRAY_LIGHT = 0xff6c6c72;
+""",
+    marker="SUGGESTION_GRAY_DARK",
+)
+edit(
+    enter_test,
+    "  private static final int WEB =\n",
+    """  @Test public void suggestionWordsAreGrayLikeIos() {
+    for (int gray : new int[] {EnterKey.SUGGESTION_GRAY_DARK, EnterKey.SUGGESTION_GRAY_LIGHT}) {
+      int r = (gray >> 16) & 0xff, g = (gray >> 8) & 0xff, b = gray & 0xff;
+      assertTrue(r > 0x40 && r < 0xc0);
+      assertTrue(Math.abs(r - g) <= 4 && Math.abs(g - b) <= 8);
+    }
+    assertTrue(EnterKey.SUGGESTION_GRAY_DARK != EnterKey.SUGGESTION_GRAY_LIGHT);
+  }
+
+  private static final int WEB =
+""",
+    marker="suggestionWordsAreGrayLikeIos",
 )
 
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
