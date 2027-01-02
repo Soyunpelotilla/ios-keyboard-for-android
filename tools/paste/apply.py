@@ -5032,6 +5032,67 @@ edit(
     marker="searchGlassAndModeLabelMatchIosSizes",
 )
 
+# ---------------------------------------------------------------- visual tweak: microphone
+# Jonás compared the microphone with current iOS: there the capsule is
+# filled white even at rest, with only the open arc and the short foot as
+# thin outline; here the capsule was hollow until dictation started. The
+# capsule now fills with the icon ink (black on light, white on the dark
+# board, through fill(Color.BLACK)) at the same place and size, and the
+# arc/foot stroke thins a touch. Listening keeps its disc and slightly
+# larger capsule. Dictation behaviour is untouched, as is the outline
+# microphone in the emoji panel's category row.
+
+edit(
+    enter_key,
+    "  static final float MODE_LABEL_SIZE = 52;\n",
+    """  static final float MODE_LABEL_SIZE = 52;
+  // Microphone glyph, same board coordinates: filled capsule at rest.
+  static final float MIC_CAPSULE_HALF_WIDTH = 12;
+  static final float MIC_CAPSULE_TOP = -39;
+  static final float MIC_CAPSULE_BOTTOM = 14;
+  static final float MIC_STROKE = 4.2f;
+""",
+    marker="MIC_CAPSULE_HALF_WIDTH",
+)
+edit(
+    view,
+    """    if (listening) {
+      fill(Color.BLACK);
+      c.drawRoundRect(new RectF(-14.4f, -41.4f, 14.4f, 16.4f), 14.4f, 14.4f, paint);
+    }
+    stroke(4.8f);
+    c.drawRoundRect(new RectF(-12, -39, 12, 14), 13, 13, paint);""",
+    """    // Like current iOS, the capsule is filled even at rest; only the open
+    // arc and the short foot below stay thin outline.
+    fill(Color.BLACK);
+    float micHalf = listening ? 14.4f : EnterKey.MIC_CAPSULE_HALF_WIDTH;
+    c.drawRoundRect(
+        new RectF(
+            -micHalf,
+            listening ? -41.4f : EnterKey.MIC_CAPSULE_TOP,
+            micHalf,
+            listening ? 16.4f : EnterKey.MIC_CAPSULE_BOTTOM),
+        micHalf,
+        micHalf,
+        paint);
+    stroke(EnterKey.MIC_STROKE);""",
+    marker="EnterKey.MIC_CAPSULE_HALF_WIDTH",
+)
+edit(
+    enter_test,
+    "  private static final int WEB =\n",
+    """  @Test public void microphoneCapsuleMatchesIosSize() {
+    assertEquals(24, EnterKey.MIC_CAPSULE_HALF_WIDTH * 2, 0);
+    assertEquals(
+        53, EnterKey.MIC_CAPSULE_BOTTOM - EnterKey.MIC_CAPSULE_TOP, 0);
+    assertTrue(EnterKey.MIC_STROKE < 4.8f);
+  }
+
+  private static final int WEB =
+""",
+    marker="microphoneCapsuleMatchesIosSize",
+)
+
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
     print(" -", name)
