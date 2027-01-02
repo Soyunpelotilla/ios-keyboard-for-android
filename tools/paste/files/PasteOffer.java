@@ -12,8 +12,11 @@ import java.util.Set;
 /**
  * Fork change 1: remembers which paste offers were already shown, expired or pasted, so closing
  * and reopening the keyboard, Android killing its process or updating it over the installed copy
- * neither restarts their lifetime nor offers old content again. The service persists only the
- * encoded state below: SHA-256 identities and expiry times, never the copied content itself.
+ * neither restarts their lifetime nor offers old content again. Each copy is offered in one
+ * keyboard session only: shown once, it does not come back on the next opening, because Android
+ * never tells the keyboard that the content was pasted somewhere else in the meantime. The
+ * service persists only the encoded state below: SHA-256 identities, expiry times and session
+ * numbers, never the copied content itself.
  */
 final class PasteOffer {
   private static final int MAX_REMEMBERED = 32;
@@ -22,13 +25,47 @@ final class PasteOffer {
   private final Map<String, Long> expiryById = new LinkedHashMap<>();
   /** Identities already pasted or expired; they must not be offered again. */
   private final Set<String> suppressed = new LinkedHashSet<>();
+  /** Identity to the session it was actually shown in; one session per copy. */
+  private final Map<String, Long> shownSessionById = new LinkedHashMap<>();
+  /** Current keyboard session; persisted so a restart never reuses an old number. */
+  private long session;
+
+  /** A new keyboard opening: offers shown in earlier sessions stay gone. */
+  void beginSession() {
+    session++;
+  }
+
+  /** The keyboard closed: whatever was shown this session is not offered again. */
+  void closeSession() {
+    java.util.List<String> shown = new java.util.ArrayList<>();
+    for (Map.Entry<String, Long> entry : shownSessionById.entrySet())
+      if (entry.getValue() == session) shown.add(entry.getKey());
+    for (String id : shown) suppress(id);
+    shownSessionById.clear();
+  }
+
+  /** The offer really reached the strip in this session; remember that. */
+  void markShown(String id) {
+    if (id == null || suppressed.contains(id)) return;
+    shownSessionById.put(id, session);
+    while (shownSessionById.size() > MAX_REMEMBERED)
+      shownSessionById.remove(shownSessionById.keySet().iterator().next());
+  }
 
   /**
    * Whether this content may be offered now. The first sighting fixes the expiry from the event
-   * time; later sightings of the same identity keep that expiry instead of restarting it.
+   * time; later sightings of the same identity keep that expiry instead of restarting it. Content
+   * already shown in an earlier session is suppressed instead of offered again; content merely
+   * seen but never shown (a field that accepts no image, a private field) may still be offered
+   * the first time it can actually appear.
    */
   boolean accept(String id, long eventAt, long lifetimeMs, long now) {
     if (id == null || suppressed.contains(id)) return false;
+    Long shownSession = shownSessionById.get(id);
+    if (shownSession != null && shownSession != session) {
+      suppress(id);
+      return false;
+    }
     Long expiry = expiryById.get(id);
     if (expiry == null) {
       expiry = eventAt + lifetimeMs;
@@ -52,6 +89,7 @@ final class PasteOffer {
     if (id == null) return;
     suppressed.remove(id);
     expiryById.remove(id);
+    shownSessionById.remove(id);
   }
 
   boolean suppressed(String id) {
@@ -91,36 +129,48 @@ final class PasteOffer {
   }
 
   /**
-   * Encodes only identities and expiry times for private persistence across process death and
-   * updates. No copied text, image URI or screenshot URI is included: identities are hashes.
+   * Encodes only identities, expiry times and session numbers for private persistence across
+   * process death and updates. No copied text, image URI or screenshot URI is included:
+   * identities are hashes.
    */
   String encode() {
-    StringBuilder out = new StringBuilder("v1");
+    StringBuilder out = new StringBuilder("v2\nN ").append(session);
     for (Map.Entry<String, Long> entry : expiryById.entrySet())
       out.append("\nE ").append(entry.getKey()).append(' ').append(entry.getValue());
     for (String id : suppressed) out.append("\nS ").append(id);
+    for (Map.Entry<String, Long> entry : shownSessionById.entrySet())
+      out.append("\nH ").append(entry.getKey()).append(' ').append(entry.getValue());
     return out.toString();
   }
 
-  /** Restores encode() output, ignoring malformed lines instead of failing the keyboard. */
+  /** Restores encode() output (v1 or v2), ignoring malformed lines instead of failing. */
   void restore(String encoded) {
     expiryById.clear();
     suppressed.clear();
+    shownSessionById.clear();
+    session = 0;
     if (encoded == null) return;
     for (String line : encoded.split("\n")) {
       String[] parts = line.trim().split(" ");
-      if (parts.length == 3 && "E".equals(parts[0]) && validId(parts[1])) {
-        try {
+      try {
+        if (parts.length == 2 && "N".equals(parts[0])) {
+          session = Math.max(session, Long.parseLong(parts[1]));
+        } else if (parts.length == 3 && "E".equals(parts[0]) && validId(parts[1])) {
           expiryById.put(parts[1], Long.parseLong(parts[2]));
-        } catch (NumberFormatException ignored) {
-          // A corrupt expiry must not revive or break an offer.
+        } else if (parts.length == 2 && "S".equals(parts[0]) && validId(parts[1])) {
+          suppressed.add(parts[1]);
+        } else if (parts.length == 3 && "H".equals(parts[0]) && validId(parts[1])) {
+          shownSessionById.put(parts[1], Long.parseLong(parts[2]));
+          session = Math.max(session, shownSessionById.get(parts[1]));
         }
-      } else if (parts.length == 2 && "S".equals(parts[0]) && validId(parts[1])) {
-        suppressed.add(parts[1]);
+      } catch (NumberFormatException ignored) {
+        // A corrupt line must not revive or break an offer.
       }
     }
     trim();
     while (suppressed.size() > MAX_REMEMBERED) suppressed.remove(suppressed.iterator().next());
+    while (shownSessionById.size() > MAX_REMEMBERED)
+      shownSessionById.remove(shownSessionById.keySet().iterator().next());
   }
 
   private static boolean validId(String id) {
@@ -218,6 +268,7 @@ final class PasteOffer {
 
   private void suppress(String id) {
     expiryById.remove(id);
+    shownSessionById.remove(id);
     suppressed.add(id);
     while (suppressed.size() > MAX_REMEMBERED) suppressed.remove(suppressed.iterator().next());
   }
