@@ -4882,7 +4882,7 @@ edit(
               // Fork change 10: the iPhone right arrow, drawn rather than
               // typeset. enterLabel still holds the localized "Go" wording.
               paint.setStyle(Paint.Style.STROKE);
-              paint.setStrokeWidth(11);
+              paint.setStrokeWidth(9);
               paint.setStrokeCap(Paint.Cap.ROUND);
               paint.setStrokeJoin(Paint.Join.ROUND);
               c.drawLine(-24, 0, 24, 0, paint);
@@ -4975,13 +4975,13 @@ edit(
     enter_key,
     """  static boolean searchIcon(int imeOptions, boolean searching) {""",
     """  // Visual tweak: iOS-sized magnifying glass and mode-key label, in the
-  // board's 1179-unit coordinates. The glass spans about 56 units across
+  // board's 1179-unit coordinates. The glass spans about 50 units across
   // (circle plus handle), not the earlier 76.
-  static final float SEARCH_ICON_CENTER = -7;
-  static final float SEARCH_ICON_RADIUS = 23;
-  static final float SEARCH_ICON_HANDLE_FROM = 9;
-  static final float SEARCH_ICON_HANDLE_TO = 26;
-  static final float SEARCH_ICON_STROKE = 5;
+  static final float SEARCH_ICON_CENTER = -6;
+  static final float SEARCH_ICON_RADIUS = 20.5f;
+  static final float SEARCH_ICON_HANDLE_FROM = 8;
+  static final float SEARCH_ICON_HANDLE_TO = 23.5f;
+  static final float SEARCH_ICON_STROKE = 4.5f;
   static final float MODE_LABEL_SIZE = 52;
 
   static boolean searchIcon(int imeOptions, boolean searching) {""",
@@ -5022,7 +5022,7 @@ edit(
     """  @Test public void searchGlassAndModeLabelMatchIosSizes() {
     float span = EnterKey.SEARCH_ICON_HANDLE_TO
         - (EnterKey.SEARCH_ICON_CENTER - EnterKey.SEARCH_ICON_RADIUS);
-    assertTrue(span >= 52 && span <= 60);
+    assertTrue(span >= 48 && span <= 54);
     assertTrue(EnterKey.SEARCH_ICON_STROKE < 6.5f);
     assertTrue(EnterKey.MODE_LABEL_SIZE > 42 && EnterKey.MODE_LABEL_SIZE <= 56);
   }
