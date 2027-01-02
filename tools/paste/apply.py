@@ -4772,6 +4772,19 @@ edit(
   }
 
   /**
+   * Fork change 10 geometry, in the board's 1179-unit coordinates: the web
+   * row's blue key is about 15.5% of the board, as in the current iOS
+   * address bar, instead of the upstream return key's 22.5%. The space bar
+   * takes the width the blue key gives up; the dot keeps its 118-unit width
+   * and the usual 16-unit gaps. Search and Go share this row geometry, so
+   * the blue key does not change width between them.
+   */
+  static final float WEB_SPACE_RIGHT = 828;
+  static final float WEB_DOT_LEFT = 844;
+  static final float WEB_DOT_RIGHT = 962;
+  static final float WEB_BLUE_LEFT = 978;
+
+  /**
    * Fork change 10: true when a "." key sits between the space bar and the
    * blue key, as in Safari's address bar. Only single-line web fields: URI
    * and web edit text. Ordinary text, email, passwords and multi-line web
@@ -4841,12 +4854,19 @@ edit(
         continue;
       }
       if (webDotKey && k.label.equals("space")) {
-        // Fork change 10: Safari's address-bar row. The space bar shrinks by
-        // one key and "." takes the freed slot, sharing the address row's
-        // dot geometry so drawing and hit testing stay together.
+        // Fork change 10: Safari's address-bar row. "." sits between the
+        // space bar and a narrower blue key; the space bar takes the width
+        // the blue key gives up. Drawing and hit testing share these bounds.
         RectF r = k.rect;
-        result.add(new Key("space", new RectF(r.left, r.top, r.right - 134, r.bottom)));
-        result.add(new Key(".", new RectF(r.right - 118, r.top, r.right, r.bottom)));
+        result.add(new Key("space", new RectF(r.left, r.top, EnterKey.WEB_SPACE_RIGHT, r.bottom)));
+        result.add(
+            new Key(".", new RectF(EnterKey.WEB_DOT_LEFT, r.top, EnterKey.WEB_DOT_RIGHT, r.bottom)));
+        continue;
+      }
+      if (webDotKey && k.label.equals("return")) {
+        // Fork change 10: the blue Go/Search key at the reference width.
+        RectF r = k.rect;
+        result.add(new Key("return", new RectF(EnterKey.WEB_BLUE_LEFT, r.top, r.right, r.bottom)));
         continue;
       }""",
     marker="Fork change 10: Safari's address-bar row",
@@ -4908,6 +4928,18 @@ edit(
   @Test public void webFieldsGetTheDotKey() {
     assertTrue(EnterKey.webDot(URI));
     assertTrue(EnterKey.webDot(WEB));
+  }
+
+  @Test public void webBlueKeyMatchesTheReferenceWidth() {
+    // Board coordinates: 1179 wide, blue key ending at 1161, space from 300.
+    float blue = 1161 - EnterKey.WEB_BLUE_LEFT;
+    assertTrue(blue / 1179 >= 0.15f && blue / 1179 <= 0.16f);
+    assertEquals(118, EnterKey.WEB_DOT_RIGHT - EnterKey.WEB_DOT_LEFT, 0);
+    assertEquals(16, EnterKey.WEB_DOT_LEFT - EnterKey.WEB_SPACE_RIGHT, 0);
+    assertEquals(16, EnterKey.WEB_BLUE_LEFT - EnterKey.WEB_DOT_RIGHT, 0);
+    // The space bar is wider than the upstream 579 minus the dot slot: it
+    // takes the width the narrower blue key gives up.
+    assertTrue(EnterKey.WEB_SPACE_RIGHT - 300 > 579 - 134);
   }
 
   @Test public void otherFieldsKeepTheBottomRow() {
