@@ -104,7 +104,7 @@ edit(
     service,
     "  private final ClipboardOffer clipboardOffer = new ClipboardOffer();",
     """  // Fork change 1: paste offers for copied text, copied images and recent screenshots.
-  private static final long CLIP_LIFETIME_MS = 90_000, SHOT_LIFETIME_MS = 300_000;
+  private static final long CLIP_LIFETIME_MS = 90_000, SHOT_LIFETIME_MS = 90_000;
   private final PasteOffer pasteOffer = new PasteOffer();
   private android.content.SharedPreferences pastePrefs;
   private boolean pasteStateLoaded;
@@ -279,7 +279,7 @@ new_clip_block = '''  /** One paste candidate: copied text, a copied image, or t
     }
   }
 
-  /** Only the latest screenshot of the last few minutes, queried at most every five seconds. */
+  /** Only the latest screenshot of the last 90 seconds, queried at most every five seconds. */
   private ClipCandidate screenshotCandidate() {
     if (!screenshotsAllowed()) return null;
     long now = System.currentTimeMillis();
@@ -606,7 +606,7 @@ LOCALES = {
         "paste_image": "Paste image",
         "paste_screenshot": "Paste screenshot",
         "offer_screenshots": "Offer recent screenshots",
-        "screenshots_note": "Off by default. Turning it on asks for photo permission so the keyboard can offer only your latest screenshot from the last few minutes, with no history. It appears only in apps that accept pasted images.",
+        "screenshots_note": "Off by default. Turning it on asks for photo permission so the keyboard can offer only your latest screenshot from the last 90 seconds, with no history. It appears only in apps that accept pasted images.",
     },
     "values-es": {
         "offer_clipboard": "Ofrecer texto e imágenes copiados",
@@ -616,7 +616,7 @@ LOCALES = {
         "paste_image": "Pegar imagen",
         "paste_screenshot": "Pegar captura",
         "offer_screenshots": "Ofrecer capturas recientes",
-        "screenshots_note": "Apagado por defecto. Al activarlo pide permiso de fotos para ofrecer solo tu última captura de los últimos minutos, sin historial. Solo sale en apps que aceptan pegar imágenes.",
+        "screenshots_note": "Apagado por defecto. Al activarlo pide permiso de fotos para ofrecer solo tu última captura de los últimos 90 segundos, sin historial. Solo sale en apps que aceptan pegar imágenes.",
     },
     "values-hu": {
         "offer_clipboard": "Másolt szöveg és kép felajánlása",
@@ -626,7 +626,7 @@ LOCALES = {
         "paste_image": "Kép beillesztése",
         "paste_screenshot": "Képernyőkép beillesztése",
         "offer_screenshots": "Friss képernyőképek felajánlása",
-        "screenshots_note": "Alapból kikapcsolva. Bekapcsoláskor fotóengedélyt kér, hogy csak az utolsó percek legfrissebb képernyőképét ajánlja fel, előzmény nélkül. Csak képet fogadó alkalmazásokban jelenik meg.",
+        "screenshots_note": "Alapból kikapcsolva. Bekapcsoláskor fotóengedélyt kér, hogy csak az utolsó 90 másodperc legfrissebb képernyőképét ajánlja fel, előzmény nélkül. Csak képet fogadó alkalmazásokban jelenik meg.",
     },
     "values-de": {
         "offer_clipboard": "Kopierten Text und Bilder anbieten",
@@ -636,7 +636,7 @@ LOCALES = {
         "paste_image": "Bild einfügen",
         "paste_screenshot": "Screenshot einfügen",
         "offer_screenshots": "Aktuelle Screenshots anbieten",
-        "screenshots_note": "Standardmäßig aus. Beim Einschalten wird die Fotoerlaubnis erfragt, um nur den neuesten Screenshot der letzten Minuten anzubieten, ohne Verlauf. Nur in Apps, die eingefügte Bilder annehmen.",
+        "screenshots_note": "Standardmäßig aus. Beim Einschalten wird die Fotoerlaubnis erfragt, um nur den neuesten Screenshot der letzten 90 Sekunden anzubieten, ohne Verlauf. Nur in Apps, die eingefügte Bilder annehmen.",
     },
     "values-fr": {
         "offer_clipboard": "Proposer le texte et les images copiés",
@@ -646,7 +646,7 @@ LOCALES = {
         "paste_image": "Coller l’image",
         "paste_screenshot": "Coller la capture",
         "offer_screenshots": "Proposer les captures récentes",
-        "screenshots_note": "Désactivé par défaut. L’activation demande l’accès aux photos pour proposer uniquement votre dernière capture des dernières minutes, sans historique. Uniquement dans les apps qui acceptent les images collées.",
+        "screenshots_note": "Désactivé par défaut. L’activation demande l’accès aux photos pour proposer uniquement votre dernière capture des 90 dernières secondes, sans historique. Uniquement dans les apps qui acceptent les images collées.",
     },
     "values-it": {
         "offer_clipboard": "Proponi testo e immagini copiati",
@@ -656,7 +656,7 @@ LOCALES = {
         "paste_image": "Incolla immagine",
         "paste_screenshot": "Incolla screenshot",
         "offer_screenshots": "Proponi screenshot recenti",
-        "screenshots_note": "Disattivato per impostazione predefinita. Attivandolo chiede il permesso foto per proporre solo l’ultimo screenshot degli ultimi minuti, senza cronologia. Solo nelle app che accettano immagini incollate.",
+        "screenshots_note": "Disattivato per impostazione predefinita. Attivandolo chiede il permesso foto per proporre solo l’ultimo screenshot degli ultimi 90 secondi, senza cronologia. Solo nelle app che accettano immagini incollate.",
     },
     "values-pt-rBR": {
         "offer_clipboard": "Sugerir texto e imagens copiados",
@@ -666,7 +666,7 @@ LOCALES = {
         "paste_image": "Colar imagem",
         "paste_screenshot": "Colar captura de tela",
         "offer_screenshots": "Sugerir capturas recentes",
-        "screenshots_note": "Desativado por padrão. Ao ativar, pede permissão de fotos para sugerir apenas sua captura mais recente dos últimos minutos, sem histórico. Só em apps que aceitam imagens coladas.",
+        "screenshots_note": "Desativado por padrão. Ao ativar, pede permissão de fotos para sugerir apenas sua captura mais recente dos últimos 90 segundos, sem histórico. Só em apps que aceitam imagens coladas.",
     },
     "values-pl": {
         "offer_clipboard": "Proponuj skopiowany tekst i obrazy",
@@ -676,7 +676,7 @@ LOCALES = {
         "paste_image": "Wklej obraz",
         "paste_screenshot": "Wklej zrzut ekranu",
         "offer_screenshots": "Proponuj świeże zrzuty ekranu",
-        "screenshots_note": "Domyślnie wyłączone. Włączenie prosi o dostęp do zdjęć, aby proponować tylko najnowszy zrzut z ostatnich minut, bez historii. Tylko w aplikacjach przyjmujących wklejane obrazy.",
+        "screenshots_note": "Domyślnie wyłączone. Włączenie prosi o dostęp do zdjęć, aby proponować tylko najnowszy zrzut z ostatnich 90 sekund, bez historii. Tylko w aplikacjach przyjmujących wklejane obrazy.",
     },
     "values-nl": {
         "offer_clipboard": "Gekopieerde tekst en afbeeldingen aanbieden",
@@ -686,7 +686,7 @@ LOCALES = {
         "paste_image": "Afbeelding plakken",
         "paste_screenshot": "Screenshot plakken",
         "offer_screenshots": "Recente screenshots aanbieden",
-        "screenshots_note": "Standaard uit. Inschakelen vraagt fototoestemming om alleen je nieuwste screenshot van de laatste minuten aan te bieden, zonder geschiedenis. Alleen in apps die geplakte afbeeldingen accepteren.",
+        "screenshots_note": "Standaard uit. Inschakelen vraagt fototoestemming om alleen je nieuwste screenshot van de laatste 90 seconden aan te bieden, zonder geschiedenis. Alleen in apps die geplakte afbeeldingen accepteren.",
     },
 }
 
@@ -3426,12 +3426,12 @@ edit(
     "Only hashed identities and copy/expiry times are remembered privately so old or "
     "already pasted content is not offered again after an update; no copied content is stored |\n"
     "| Optional recent-screenshot offer (fork change) | Photo permission only when enabled; "
-    "reads only the latest screenshot from the last few minutes, locally, with no history |",
+    "reads only the latest screenshot from the last 90 seconds, locally, with no history |",
 )
 edit(
     privacy,
-    "reads only the latest screenshot from the last few minutes, locally, with no history |",
-    "reads only the latest screenshot from the last few minutes, locally, with no history |\n"
+    "reads only the latest screenshot from the last 90 seconds, locally, with no history |",
+    "reads only the latest screenshot from the last 90 seconds, locally, with no history |\n"
     "| Next-word suggestions (fork change) | Fixed word lists per language, locally; "
     "optional on-device learning (on by default) counts word pairs in private app "
     "storage on this phone only, never in password, private or no-learning, email "

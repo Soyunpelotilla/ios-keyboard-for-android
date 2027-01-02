@@ -31,10 +31,10 @@ public final class PasteOfferTest {
   @Test
   public void expiredScreenshotDoesNotComeBack() {
     PasteOffer offer = new PasteOffer();
-    assertTrue(offer.accept("shot:7", 10_000, 300_000, 60_000));
-    assertFalse(offer.accept("shot:7", 10_000, 300_000, 310_000));
-    assertFalse(offer.accept("shot:7", 10_000, 300_000, 320_000));
-    assertTrue(offer.accept("shot:8", 320_000, 300_000, 320_000));
+    assertTrue(offer.accept("shot:7", 10_000, 90_000, 99_999));
+    assertFalse(offer.accept("shot:7", 10_000, 90_000, 100_000));
+    assertFalse(offer.accept("shot:7", 10_000, 90_000, 120_000));
+    assertTrue(offer.accept("shot:8", 120_000, 90_000, 120_000));
   }
 
   @Test
@@ -55,10 +55,10 @@ public final class PasteOfferTest {
   @Test
   public void screenshotIsOfferedAgainOnTheNextOpening() {
     PasteOffer offer = new PasteOffer();
-    assertTrue(offer.accept("shot:again", 10_000, 300_000, 10_000));
-    assertTrue(offer.accept("shot:again", 10_000, 300_000, 120_000));
-    assertFalse(offer.accept("shot:again", 10_000, 300_000, 310_000));
-    assertTrue(offer.accept("shot:next", 310_000, 300_000, 310_000));
+    assertTrue(offer.accept("shot:again", 10_000, 90_000, 10_000));
+    assertTrue(offer.accept("shot:again", 10_000, 90_000, 99_999));
+    assertFalse(offer.accept("shot:again", 10_000, 90_000, 100_000));
+    assertTrue(offer.accept("shot:next", 100_000, 90_000, 100_000));
   }
 
   @Test
