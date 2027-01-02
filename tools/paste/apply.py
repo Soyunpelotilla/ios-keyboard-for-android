@@ -5887,7 +5887,7 @@ edit(
 )
 
 # Landscape like the official iPhone photo: the board no longer stretches
-# across the whole width. Keys sit in a centred board at 80% of the width
+# across the whole width. Keys sit in a centred board at 90% of the width
 # with side margins of keyboard background, the board is taller (52% of
 # the screen height), the blue Search/return key narrows with the board,
 # 123 stays at the left of the bottom row, space stays centred, and the
@@ -5897,7 +5897,7 @@ edit(
     enter_key,
     "  static float glyphScale(float boardHeight) {",
     """  /** Landscape board width as a fraction of the screen, as on iOS. */
-  static final float LANDSCAPE_BOARD_FRACTION = 0.80f;
+  static final float LANDSCAPE_BOARD_FRACTION = 0.90f;
   /** Landscape board height cap as a fraction of the screen height. */
   static final float LANDSCAPE_HEIGHT_FRACTION = 0.52f;
 
@@ -5909,8 +5909,8 @@ edit(
     "    assertEquals(6.5f, EnterKey.cornerRadiusX(26, 0.25f), 0.001f);",
     """    assertEquals(6.5f, EnterKey.cornerRadiusX(26, 0.25f), 0.001f);
     // Landscape board inset like iOS: side margins, taller than the old cap.
-    assertTrue(EnterKey.LANDSCAPE_BOARD_FRACTION > 0.7f
-        && EnterKey.LANDSCAPE_BOARD_FRACTION < 0.9f);
+    assertTrue(EnterKey.LANDSCAPE_BOARD_FRACTION > 0.85f
+        && EnterKey.LANDSCAPE_BOARD_FRACTION < 0.95f);
     assertTrue(EnterKey.LANDSCAPE_HEIGHT_FRACTION > 0.44f);""",
     marker="LANDSCAPE_HEIGHT_FRACTION > 0.44f",
 )
