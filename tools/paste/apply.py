@@ -5653,9 +5653,12 @@ edit(
 # phone the portrait board coordinates are squeezed vertically (boardHeight
 # well under 1) and every glyph and icon came out flattened into an oval.
 # Keys stay wide rectangles, as on an iPhone in landscape, but letters, icons
-# and corner radii are counter-scaled so they keep their shape. Portrait has
-# boardHeight 1 and draws exactly as before; touch geometry is untouched, so
-# what is painted is still what is tapped.
+# and corner radii are counter-scaled so they keep their shape. Portrait
+# draws exactly as before: boardHeight can land a hair under 1 there from
+# pixel rounding, so compensation is gated on real landscape orientation
+# (and, in the scale helpers, on a squash well under 1), never on that
+# rounding. Touch geometry is untouched, so what is painted is still what
+# is tapped.
 edit(
     enter_key,
     "  static final float EMAIL_CHEVRON_STROKE = 5.5f;\n",
@@ -5668,13 +5671,16 @@ edit(
    * squash (portrait) means no change at all.
    */
   static float glyphScale(float boardHeight) {
-    if (!(boardHeight > 0) || boardHeight >= 1) return 1;
+    // Portrait boardHeight can round to just under 1; that is not landscape
+    // squash and must not shrink every glyph by the 0.82 factor at once.
+    if (!(boardHeight > 0) || boardHeight >= 0.9f) return 1;
     return (float) (Math.sqrt(boardHeight) * 0.82);
   }
 
   /** Corner radius across the board, narrowed so corners stay round on screen. */
   static float cornerRadiusX(float radius, float boardHeight) {
-    return radius * Math.min(1, Math.max(0, boardHeight));
+    if (!(boardHeight > 0) || boardHeight >= 0.9f) return radius;
+    return radius * boardHeight;
   }
 """,
     marker="static float glyphScale(float boardHeight)",
@@ -5683,10 +5689,15 @@ edit(
     enter_test,
     "  @Test public void searchAndGoHideTheKeyboard() {",
     """  @Test public void landscapeGlyphsKeepTheirShape() {
-    // Portrait: no squash, no compensation, corners exactly as drawn.
+    // Portrait: no squash, no compensation, corners exactly as drawn. Pixel
+    // rounding can put portrait boardHeight a hair under 1; that alone must
+    // not shrink letters, suggestions or icons.
     assertEquals(1, EnterKey.glyphScale(1), 0);
+    assertEquals(1, EnterKey.glyphScale(0.99f), 0);
+    assertEquals(1, EnterKey.glyphScale(0.95f), 0);
     assertEquals(1, EnterKey.glyphScale(1.2f), 0);
     assertEquals(26, EnterKey.cornerRadiusX(26, 1), 0);
+    assertEquals(26, EnterKey.cornerRadiusX(26, 0.99f), 0);
     // A wide phone in landscape squashes the board to about a quarter: the
     // glyph shrinks in board coordinates so its counter-scaled height still
     // fits the short key, and corner radii narrow to stay round on screen.
@@ -5705,9 +5716,17 @@ edit(
 edit(
     view,
     "  private void drawBoard(Canvas c) {",
-    """  /** Vertical squash of the board: 1 in portrait, well under 1 in landscape. */
+    """  /**
+   * Vertical squash of the board: well under 1 only in real landscape.
+   * Portrait returns 1 even when pixel rounding puts boardHeight a hair
+   * under 1, so portrait letters, icons and corners draw exactly as before.
+   */
   private float squash() {
-    return imeMode ? boardHeight : 1;
+    if (!imeMode) return 1;
+    boolean landscape =
+        getResources().getConfiguration().orientation
+            == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    return landscape ? boardHeight : 1;
   }
 
   /**
