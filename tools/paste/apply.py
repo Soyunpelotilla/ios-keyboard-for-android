@@ -5328,6 +5328,46 @@ edit(
     marker="emailGoDrawsTheChevron",
 )
 
+# ---------------------------------------------------------------- visual tweak: centre capsule
+# Jonás compared the centre suggestion capsule with current iOS: there the
+# ends are fully rounded, like a pill; here the corner radius was 30 on a
+# 136-unit-tall cell. Only the centre slot's highlighted capsule changes
+# shape, to a radius of half its height. Colour, text, size and position
+# are untouched, as are the side slots, the paste offer and dictation.
+
+edit(
+    enter_key,
+    "  static final int SUGGESTION_GRAY_LIGHT = 0xff6c6c72;\n",
+    """  static final int SUGGESTION_GRAY_LIGHT = 0xff6c6c72;
+  // Centre suggestion capsule: pill ends, radius half the cell height.
+  static final float SUGGESTION_CAPSULE_RADIUS_FRACTION = 0.5f;
+""",
+    marker="SUGGESTION_CAPSULE_RADIUS_FRACTION",
+)
+edit(
+    view,
+    "        c.drawRoundRect(cell, 30, 30, paint);",
+    """        float capsuleRadius =
+            i == 1 && !idleClip
+                ? cell.height() * EnterKey.SUGGESTION_CAPSULE_RADIUS_FRACTION
+                : 30;
+        c.drawRoundRect(cell, capsuleRadius, capsuleRadius, paint);""",
+    marker="EnterKey.SUGGESTION_CAPSULE_RADIUS_FRACTION",
+)
+edit(
+    enter_test,
+    "  private static final int WEB =\n",
+    """  @Test public void centreSuggestionCapsuleIsAPill() {
+    // Half the 136-unit cell height, well past the old radius of 30.
+    assertEquals(0.5f, EnterKey.SUGGESTION_CAPSULE_RADIUS_FRACTION, 0);
+    assertTrue(136 * EnterKey.SUGGESTION_CAPSULE_RADIUS_FRACTION > 30);
+  }
+
+  private static final int WEB =
+""",
+    marker="centreSuggestionCapsuleIsAPill",
+)
+
 print("Paste patch applied:" if changed else "Paste patch already applied, nothing changed.")
 for name in changed:
     print(" -", name)
