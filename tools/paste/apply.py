@@ -4792,6 +4792,8 @@ edit(
   static final float WEB_DOT_LEFT = 844;
   static final float WEB_DOT_RIGHT = 962;
   static final float WEB_BLUE_LEFT = 978;
+  // Go arrow stroke, same board coordinates: as thin as the iOS original.
+  static final float GO_ARROW_STROKE = 7;
 
   /**
    * Fork change 10: true when a "." key sits between the space bar and the
@@ -4891,7 +4893,7 @@ edit(
               // Fork change 10: the iPhone right arrow, drawn rather than
               // typeset. enterLabel still holds the localized "Go" wording.
               paint.setStyle(Paint.Style.STROKE);
-              paint.setStrokeWidth(9);
+              paint.setStrokeWidth(EnterKey.GO_ARROW_STROKE);
               paint.setStrokeCap(Paint.Cap.ROUND);
               paint.setStrokeJoin(Paint.Join.ROUND);
               c.drawLine(-24, 0, 24, 0, paint);
@@ -4932,6 +4934,8 @@ edit(
     assertFalse(EnterKey.goIcon(EditorInfo.IME_ACTION_NONE));
     assertFalse(
         EnterKey.goIcon(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_ENTER_ACTION));
+    // Stroke as thin as the iOS original, length unchanged.
+    assertTrue(EnterKey.GO_ARROW_STROKE >= 6 && EnterKey.GO_ARROW_STROKE <= 7.5f);
   }
 
   @Test public void webFieldsGetTheDotKey() {
@@ -4984,13 +4988,13 @@ edit(
     enter_key,
     """  static boolean searchIcon(int imeOptions, boolean searching) {""",
     """  // Visual tweak: iOS-sized magnifying glass and mode-key label, in the
-  // board's 1179-unit coordinates. The glass spans about 50 units across
-  // (circle plus handle), not the earlier 76.
-  static final float SEARCH_ICON_CENTER = -6;
-  static final float SEARCH_ICON_RADIUS = 20.5f;
-  static final float SEARCH_ICON_HANDLE_FROM = 8;
-  static final float SEARCH_ICON_HANDLE_TO = 23.5f;
-  static final float SEARCH_ICON_STROKE = 4.5f;
+  // board's 1179-unit coordinates. The glass spans about 53 units across
+  // (circle plus handle), as the iOS original, not the earlier 76.
+  static final float SEARCH_ICON_CENTER = -6.5f;
+  static final float SEARCH_ICON_RADIUS = 22;
+  static final float SEARCH_ICON_HANDLE_FROM = 8.5f;
+  static final float SEARCH_ICON_HANDLE_TO = 25;
+  static final float SEARCH_ICON_STROKE = 4.8f;
   static final float MODE_LABEL_SIZE = 52;
 
   static boolean searchIcon(int imeOptions, boolean searching) {""",
@@ -5031,7 +5035,7 @@ edit(
     """  @Test public void searchGlassAndModeLabelMatchIosSizes() {
     float span = EnterKey.SEARCH_ICON_HANDLE_TO
         - (EnterKey.SEARCH_ICON_CENTER - EnterKey.SEARCH_ICON_RADIUS);
-    assertTrue(span >= 48 && span <= 54);
+    assertTrue(span >= 51 && span <= 56);
     assertTrue(EnterKey.SEARCH_ICON_STROKE < 6.5f);
     assertTrue(EnterKey.MODE_LABEL_SIZE > 42 && EnterKey.MODE_LABEL_SIZE <= 56);
   }
